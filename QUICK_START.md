@@ -89,7 +89,7 @@ Expected output:
 
 **First-time pairing**:
 1. Send `1` to V41 (or click D0 button on hub) to open pairing window
-2. Power or restart each unpaired node within 2 minutes
+2. Power or restart each unpaired node within 1 minute
 3. Node LED indicates pairing progress (varies by node firmware)
 4. Node scans for hub, discovers MAC address and Wi-Fi channel
 5. If unsuccessful, restart node and try again

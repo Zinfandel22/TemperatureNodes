@@ -66,7 +66,7 @@
 ## 🛰️ Node Discovers Hub
 
 ```
-[Node] Paired with hub on channel 11
+[Node 1] Paired with hub on channel 11
 ```
 
 ✅ **What it means**: 
@@ -81,7 +81,7 @@
 ## 📊 Measurement Sent Successfully
 
 ```
-[Node] Measurement acknowledged at radio level
+[Node 1] Measurement acknowledged at radio level
 ```
 
 ✅ **What it means**: 
@@ -163,7 +163,7 @@
 ## 💤 Node Enters Sleep
 
 ```
-[Node] Sleeping for 30 minutes
+[Node 1] Sleeping for 30 minutes
 ```
 
 ✅ **What it means**: 
@@ -243,7 +243,7 @@
 ## 👂 Hub Pairing Window Open
 
 ```
-[Hub] Waiting for node pairing (window open for 2 minutes)
+[Hub] Waiting for node pairing (window open for 1 minute)
 ```
 
 ✅ **What it means**: 
@@ -252,7 +252,7 @@
 - Hub listening for PAIR_REQUEST from nodes
 - Nodes can now be discovered
 
-📍 **Next**: Nodes can pair during this 2-minute window
+📍 **Next**: Nodes can pair during this 1-minute window
 
 ---
 

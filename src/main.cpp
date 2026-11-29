@@ -20,7 +20,7 @@ constexpr uint8_t ROLE_PIN = D3;
 bool isHub = false;
 
 constexpr uint32_t HUB_LOCAL_INTERVAL = 30UL * 60UL * 1000UL;
-constexpr uint32_t HUB_PAIRING_WINDOW = 2UL * 60UL * 1000UL;
+constexpr uint32_t HUB_PAIRING_WINDOW = 60UL * 1000UL;
 constexpr uint32_t CONTACT_STATUS_INTERVAL = 60UL * 1000UL;
 constexpr uint32_t NODE_OFFLINE_ATTEMPTS = 3;
 constexpr int64_t NODE_OFFLINE_US = NODE_OFFLINE_ATTEMPTS * 30LL * 60LL * 1000000LL;
@@ -59,6 +59,7 @@ time_t lastLocalContactTime = 0;
 bool hubEdgentReady = false;
 bool hubRadioReady = false;
 bool hubPairingOpen = false;
+bool hubPairingSwitchOn = false;
 uint32_t hubPairingStarted = 0;
 unsigned long lastContactStatusPublishMs = 0;
 Preferences hubPreferences;
@@ -95,6 +96,9 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
         uint8_t idx = tempPacket.nodeId - 1;
         int64_t contactUs = esp_timer_get_time();
         time_t contactTime = time(nullptr);
+        Serial.printf("[Hub] Received measurement from Node %u: %.1f F, %.0f %%RH, %.2f V\n", 
+                      tempPacket.nodeId, tempPacket.temperatureF, tempPacket.humidityPct, tempPacket.batteryVolts);
+        Serial.flush();
         portENTER_CRITICAL(&nodeSlotsMux);
         nodeSlots[idx].packet = tempPacket;
         nodeSlots[idx].hasNewData = true;
@@ -112,6 +116,8 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
         portENTER_CRITICAL(&nodeSlotsMux);
         if (control.type == PAIR_REQUEST && hubPairingOpen &&
             millis() - hubPairingStarted < HUB_PAIRING_WINDOW) {
+            Serial.printf("[Hub] Pairing request from Node %u\n", control.nodeId);
+            Serial.flush();
             nodeSlots[idx].pairRequest = true;
             nodeSlots[idx].pairNonce = control.nonce;
             memcpy(nodeSlots[idx].pairingMac, control.nodeMac, 6);
@@ -164,15 +170,24 @@ void openHubPairing() {
     hubPairingStarted = millis();
     hubPairingOpen = true;
     portEXIT_CRITICAL(&nodeSlotsMux);
-    Serial.println("[Hub] Waiting for node pairing (window open for 2 minutes)");
+    hubPairingSwitchOn = true;
+    loggedBlynk.virtualWrite(V41, 1);
+    Serial.println("[Hub] Waiting for node pairing (window open for 1 minute)");
 }
 
 BLYNK_WRITE(V41) {
     int value = param.asInt();
     if (value == 1) {
         openHubPairing();
-        loggedBlynk.virtualWrite(V41, 0);
-    } else if (value != 0) {
+        if (!hubPairingOpen) loggedBlynk.virtualWrite(V41, 0);
+    } else if (value == 0) {
+        portENTER_CRITICAL(&nodeSlotsMux);
+        bool wasOpen = hubPairingOpen;
+        hubPairingOpen = false;
+        portEXIT_CRITICAL(&nodeSlotsMux);
+        hubPairingSwitchOn = false;
+        if (wasOpen) Serial.println("[Hub] Pairing window closed");
+    } else {
         Serial.println("[Hub] V41 expects 0 or 1");
     }
 }
@@ -198,6 +213,10 @@ void processHubControl() {
     if (expired) hubPairingOpen = false;
     portEXIT_CRITICAL(&nodeSlotsMux);
     if (expired) Serial.println("[Hub] Pairing window closed");
+    if (!hubPairingOpen && hubPairingSwitchOn && Blynk.connected()) {
+        loggedBlynk.virtualWrite(V41, 0);
+        hubPairingSwitchOn = false;
+    }
 
     for (uint8_t i = 0; i < MAX_REMOTE_NODES; i++) {
         NodeSlot snapshot = {};
@@ -224,7 +243,10 @@ void processHubControl() {
             ControlPacket response = {CONTROL_MAGIC, snapshot.pairNonce, PAIR_RESPONSE, nodeId, {}};
             memcpy(response.nodeMac, snapshot.pairingMac, 6);
             esp_err_t result = esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&response), sizeof(response));
-            if (result != ESP_OK) {
+            if (result == ESP_OK) {
+                Serial.printf("[Hub] Pairing successful for Node %u\n", nodeId);
+                Serial.flush();
+            } else {
                 Serial.printf("[Hub] Pairing response for node %u failed: %s\n", nodeId, esp_err_to_name(result));
             }
         }
@@ -296,8 +318,6 @@ void onHubWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
 }
 
 void setupHub() {
-    Serial.begin(115200);
-    delay(200);
     Serial.println("[Hub] Starting");
 
     configTzTime(PACIFIC_TIME_ZONE, "pool.ntp.org", "time.nist.gov");
@@ -556,8 +576,8 @@ uint8_t readHardwareNodeId() {
     return ((bit1 << 1) | bit0) + 1;
 }
 
-void enterNodeDeepSleep() {
-    Serial.println("[Node] Sleeping for 30 minutes");
+void enterNodeDeepSleep(uint8_t nodeId) {
+    Serial.printf("[Node %u] Sleeping for 30 minutes\n", static_cast<unsigned>(nodeId));
     Serial.flush();
     esp_wifi_stop();
     esp_sleep_enable_timer_wakeup(NODE_SLEEP_SECONDS * 1000000ULL);
@@ -580,6 +600,8 @@ bool discoverHub(uint8_t nodeId) {
         Serial.printf("[Node] Cannot read Wi-Fi channel range: %s\n", esp_err_to_name(result));
         return false;
     }
+    Serial.printf("[Node] Scanning %u channels (channel %u to %u)\n", country.nchan, country.schan, country.schan + country.nchan - 1);
+    Serial.flush();
 
     ControlPacket request = {CONTROL_MAGIC, nodePairNonce, PAIR_REQUEST, nodeId, {}};
     memcpy(request.nodeMac, nodeLocalMac, 6);
@@ -588,6 +610,8 @@ bool discoverHub(uint8_t nodeId) {
         for (uint8_t offset = 0; offset < country.nchan && millis() - started < PAIR_DISCOVERY_TIME; offset++) {
             uint8_t channel = country.schan + offset;
             if (!setNodeChannel(channel)) continue;
+            Serial.printf("[Node] Listening on channel %u...\n", channel);
+            Serial.flush();
             uint32_t channelStarted = millis();
             do {
                 result = esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&request), sizeof(request));
@@ -599,7 +623,10 @@ bool discoverHub(uint8_t nodeId) {
                     portENTER_CRITICAL(&nodeControlMux);
                     bool found = nodePairFound;
                     portEXIT_CRITICAL(&nodeControlMux);
-                    if (found) return true;
+                    if (found) {
+                        Serial.printf("[Node] Hub found on channel %u!\n", channel);
+                        return true;
+                    }
                 }
             } while (millis() - channelStarted < PAIR_CHANNEL_TIME &&
                      millis() - started < PAIR_DISCOVERY_TIME);
@@ -639,19 +666,22 @@ bool sendNodePacket(const uint8_t *data, size_t length) {
 }
 
 void setupNode() {
-    Serial.begin(115200);
     rtcBootCount++;
 
     uint8_t nodeId = readHardwareNodeId();
     Serial.printf("[Node %u] Starting\n", nodeId);
+    Serial.flush();
     Preferences preferences;
     if (!preferences.begin("node-pair", false)) {
         Serial.println("[Node] Pairing storage unavailable");
-        enterNodeDeepSleep();
+        Serial.flush();
+        enterNodeDeepSleep(nodeId);
     }
     if (!handleNodePairingReset(preferences)) {
+        Serial.println("[Node] Pairing reset returned false, sleeping");
+        Serial.flush();
         preferences.end();
-        enterNodeDeepSleep();
+        enterNodeDeepSleep(nodeId);
     }
     Serial.println("[Node] Reading battery and SHT40");
     float battVolts = readBatteryVolts();
@@ -659,8 +689,10 @@ void setupNode() {
         Serial.println("[Node] SHT40 initialization failed; sending invalid sensor readings");
     }
     ShtReading env = readSht40();
-    Serial.printf("[Node %u] SHT40: %.2f F, %.2f %%RH\n",
-                  static_cast<unsigned>(nodeId), env.temperatureF, env.humidityPct);
+    Serial.printf("[Node %u] SHT40: %.2f F, %.2f %%RH, Battery: %.2f V, %u%%\n",
+                  static_cast<unsigned>(nodeId), env.temperatureF, env.humidityPct,
+                  battVolts, static_cast<unsigned>(lipoVoltsToPercent(battVolts)));
+    Serial.flush();
 
     if (preferences.isKey("hub")) {
         if (preferences.getBytesLength("hub") != sizeof(nodeHub) ||
@@ -668,15 +700,16 @@ void setupNode() {
             nodeHub.magic != CONTROL_MAGIC || nodeHub.version != 1 ||
             nodeHub.channel < 1 || nodeHub.channel > 14 || (nodeHub.mac[0] & 1)) {
             Serial.println("[Node] Invalid stored pairing; clear node storage to re-pair");
-            enterNodeDeepSleep();
+            enterNodeDeepSleep(nodeId);
         }
         nodePaired = true;
-        Serial.printf("[Node] Using saved hub on channel %u\n", nodeHub.channel);
+        Serial.printf("[Node %u] Using saved hub on channel %u\n",
+                      static_cast<unsigned>(nodeId), static_cast<unsigned>(nodeHub.channel));
     }
 
     if (!WiFi.mode(WIFI_STA)) {
         Serial.println("[Node] Failed to start Wi-Fi station");
-        enterNodeDeepSleep();
+        enterNodeDeepSleep(nodeId);
     }
     WiFi.disconnect();
 
@@ -685,7 +718,7 @@ void setupNode() {
     if (result == ESP_OK) result = esp_now_register_recv_cb(onNodeDataRecv);
     if (result != ESP_OK) {
         Serial.printf("[Node] ESP-NOW initialization failed: %s\n", esp_err_to_name(result));
-        enterNodeDeepSleep();
+        enterNodeDeepSleep(nodeId);
     }
 
     nodeIdForControl = nodeId;
@@ -696,26 +729,28 @@ void setupNode() {
         result = esp_now_add_peer(&broadcastPeer);
         if (result != ESP_OK) {
             Serial.printf("[Node] Cannot add discovery peer: %s\n", esp_err_to_name(result));
-            enterNodeDeepSleep();
+            enterNodeDeepSleep(nodeId);
         }
         nodePairNonce = esp_random();
         Serial.println("[Node] Searching for a hub (up to 30 seconds)");
-        if (!discoverHub(nodeId)) enterNodeDeepSleep();
+        Serial.flush();
+        if (!discoverHub(nodeId)) enterNodeDeepSleep(nodeId);
         if (preferences.putBytes("hub", &nodeHub, sizeof(nodeHub)) != sizeof(nodeHub)) {
             Serial.println("[Node] Failed to save hub pairing");
-            enterNodeDeepSleep();
+            enterNodeDeepSleep(nodeId);
         }
         portENTER_CRITICAL(&nodeControlMux);
         nodePaired = true;
         portEXIT_CRITICAL(&nodeControlMux);
-        Serial.printf("[Node] Paired with hub on channel %u\n", nodeHub.channel);
+        Serial.printf("[Node %u] Paired with hub on channel %u\n",
+                      static_cast<unsigned>(nodeId), static_cast<unsigned>(nodeHub.channel));
     }
 
-    if (!setNodeChannel(nodeHub.channel)) enterNodeDeepSleep();
+    if (!setNodeChannel(nodeHub.channel)) enterNodeDeepSleep(nodeId);
     result = esp_now_register_send_cb(onNodeDataSent);
     if (result != ESP_OK) {
         Serial.printf("[Node] Cannot register send callback: %s\n", esp_err_to_name(result));
-        enterNodeDeepSleep();
+        enterNodeDeepSleep(nodeId);
     }
 
     esp_now_peer_info_t peerInfo = {};
@@ -727,7 +762,7 @@ void setupNode() {
     result = esp_now_add_peer(&peerInfo);
     if (result != ESP_OK) {
         Serial.printf("[Node] Cannot add hub peer: %s\n", esp_err_to_name(result));
-        enterNodeDeepSleep();
+        enterNodeDeepSleep(nodeId);
     }
 
     SensorPacket packet = {
@@ -739,7 +774,8 @@ void setupNode() {
     };
 
     if (sendNodePacket(reinterpret_cast<const uint8_t *>(&packet), sizeof(packet))) {
-        Serial.println("[Node] Measurement acknowledged at radio level");
+        Serial.printf("[Node %u] Measurement acknowledged at radio level\n",
+                      static_cast<unsigned>(nodeId));
     }
 
     uint32_t startWait = millis();
@@ -764,14 +800,18 @@ void setupNode() {
         }
     }
     preferences.end();
-    enterNodeDeepSleep();
+    enterNodeDeepSleep(nodeId);
 }
 
 void setup() {
     pinMode(ROLE_PIN, INPUT_PULLUP);
-    delayMicroseconds(50);
+    delay(100);
     isHub = digitalRead(ROLE_PIN) == LOW;
-    pinMode(ROLE_PIN, INPUT);
+
+    Serial.begin(115200);
+    delay(500);
+    Serial.printf("[%s] Starting\n", isHub ? "Hub" : "Node");
+    Serial.flush();
 
     if (isHub) {
         setupHub();

@@ -221,7 +221,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Steps**:
 1. On hub serial, send command or click V41 button to open pairing window
 2. Watch hub serial: should show `[Hub] Waiting for node pairing`
-3. Power-on or restart Node 1 within 2 minutes
+3. Power-on or restart Node 1 within 1 minute
 4. Watch Node 1 serial for discovery messages
 5. Watch hub serial for pairing acknowledgment
 
@@ -231,7 +231,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - ✅ Node finds hub MAC and channel: `[Node 1] Found hub: MAC XX:XX:XX:XX:XX:XX, Ch N`
 - ✅ Node shows: `[Node 1] Hub pairing successful`
 - ✅ Hub shows: `[Hub] Node 1 paired`
-- ✅ Pairing closes after 2 minutes (if node found before)
+- ✅ Pairing closes after 1 minute (if node found before)
 
 **Pass/Fail**: PASS if node discovers and pairs with hub
 

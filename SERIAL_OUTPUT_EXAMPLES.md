@@ -18,12 +18,13 @@ This document contains **real example scenarios** of serial output you can expec
 18:30:47.234 [Node] Discovery send failed: ESP_ERR_ESPNOW_NO_PEER
 18:30:47.892 [Node] Discovery send failed: ESP_ERR_ESPNOW_NO_PEER
 18:30:52.145 [Node] Discovery send failed: ESP_ERR_ESPNOW_NO_PEER
-18:31:08.456 [Node] Paired with hub on channel 11
-18:31:08.567 [Node] Measurement acknowledged at radio level
-18:31:09.234 [Node] Sleeping for 30 minutes
+18:31:08.456 [Node 2] Paired with hub on channel 11
+18:31:08.567 [Node 2] Measurement acknowledged at radio level
+18:31:09.234 [Node 2] Sleeping for 30 minutes
 ```
 
 **Analysis**:
+
 - **00:45**: Device powers up, determines it's a node (D3=HIGH)
 - **00:46**: Sensor initialized and read successfully
 - **00:46**: No hub stored locally; starts channel scanning (broadcasts on Ch1)
@@ -33,6 +34,7 @@ This document contains **real example scenarios** of serial output you can expec
 - **01:09**: Enters deep sleep; CPU powers down
 
 **Expected on Hub Serial** (within 2-3 seconds):
+
 ```
 [Hub] Node 2 report: 72.50 F, 45.23 %RH
 [Blynk] ◀ virtualWrite(V1, 72.50)
@@ -55,12 +57,13 @@ This document contains **real example scenarios** of serial output you can expec
 19:00:12.567 [Node 2] Starting
 19:00:12.645 [Node] Reading battery and SHT40
 19:00:13.234 [Node 2] SHT40: 71.80 F, 46.50 %RH
-19:00:13.345 [Node] Using saved hub on channel 11
-19:00:13.456 [Node] Measurement acknowledged at radio level
-19:00:14.123 [Node] Sleeping for 30 minutes
+19:00:13.345 [Node 2] Using saved hub on channel 11
+19:00:13.456 [Node 2] Measurement acknowledged at radio level
+19:00:14.123 [Node 2] Sleeping for 30 minutes
 ```
 
 **Analysis**:
+
 - **00:12**: Device boots, reads sensor
 - **00:13**: Finds hub MAC and channel in NVS storage
 - **00:13**: Skips discovery! Uses saved channel 11 directly
@@ -68,6 +71,7 @@ This document contains **real example scenarios** of serial output you can expec
 - **00:14**: Enters deep sleep
 
 **Timing Improvement**: Compare to Scenario 1
+
 - Scenario 1 (discovery): ~24 seconds active
 - Scenario 2 (saved hub): ~2 seconds active 🚀
 - **Power savings**: 12× better battery life on subsequent boots!
@@ -89,15 +93,17 @@ This document contains **real example scenarios** of serial output you can expec
 18:30:52.145 [Node] Discovery send failed: ESP_ERR_ESPNOW_NO_PEER
 18:30:57.456 [Node] Discovery send failed: ESP_ERR_ESPNOW_NO_PEER
 18:31:12.567 [Node] No hub found; retrying after deep sleep
-18:31:13.234 [Node] Sleeping for 30 minutes
+18:31:13.234 [Node 1] Sleeping for 30 minutes
 ```
 
 **Analysis**:
+
 - **00:45-01:12**: Scans all channels (usually completes in 25-30 seconds)
 - **01:12**: NO PAIR_RESPONSE received from any hub ❌
 - **01:13**: Enters deep sleep; will retry in 30 minutes
 
 **Troubleshooting**:
+
 1. ✅ Check hub is powered and running
 2. ✅ Check hub has pairing window open (V41 = 1 in app, or D0 button pressed)
 3. ✅ Check hub serial output shows: `[Hub] Waiting for node pairing`
@@ -115,24 +121,27 @@ This document contains **real example scenarios** of serial output you can expec
 18:30:45.123 [Node 3] Starting
 18:30:45.230 [Node] Reading battery and SHT40
 18:30:46.045 [Node] SHT40 initialization failed; sending invalid sensor readings
-18:30:46.123 [Node] Using saved hub on channel 6
-18:30:46.234 [Node] Measurement acknowledged at radio level
-18:30:46.890 [Node] Sleeping for 30 minutes
+18:30:46.123 [Node 3] Using saved hub on channel 6
+18:30:46.234 [Node 3] Measurement acknowledged at radio level
+18:30:46.890 [Node 3] Sleeping for 30 minutes
 ```
 
 **Analysis**:
+
 - **00:45**: Device boots
 - **00:46**: SHT40 I2C communication fails ❌
 - **00:46**: Still proceeds with measurement (temperature = -999, humidity = -999)
 - **00:46**: Sends to hub with invalid values
 
 **What you'll see in Blynk**:
+
 ```
 Node 3 Temperature: -999.00 °F
 Node 3 Humidity: -999.00 %RH
 ```
 
 **Troubleshooting**:
+
 1. ✅ Check SHT40 wiring on XIAO board
    - SDA = D4 (GPIO 5) ← pull-up resistor on board
    - SCL = D5 (GPIO 6) ← pull-up resistor on board
@@ -154,12 +163,13 @@ Node 3 Humidity: -999.00 %RH
 18:30:45.123 [Node 4] Starting
 18:30:45.230 [Node] Reading battery and SHT40
 18:30:45.890 [Node 4] SHT40: 70.15 F, 48.75 %RH
-18:30:46.045 [Node] Using saved hub on channel 8
-18:30:46.234 [Node] Measurement acknowledged at radio level
-18:30:46.890 [Node] Sleeping for 30 minutes
+18:30:46.045 [Node 4] Using saved hub on channel 8
+18:30:46.234 [Node 4] Measurement acknowledged at radio level
+18:30:46.890 [Node 4] Sleeping for 30 minutes
 ```
 
 **On Hub Serial** (within 2 seconds):
+
 ```
 [Hub] Node 4 report: 70.15 F, 48.75 %RH
 [Blynk] ◀ virtualWrite(V3, 70.15)
@@ -168,6 +178,7 @@ Node 3 Humidity: -999.00 %RH
 ```
 
 **What you'll see in Blynk**:
+
 ```
 Node 4 Battery Voltage: 3.25 V
 Node 4 Battery Level: 5 %
@@ -175,6 +186,7 @@ Node 4 Battery Level: 5 %
 ```
 
 **Troubleshooting**:
+
 - Node battery voltage is between 2.50V and 3.40V
 - Charge the LiPo battery back to 4.2V
 - If battery won't hold charge, may need battery replacement
@@ -203,6 +215,7 @@ Node 4 Battery Level: 5 %
 ```
 
 **Analysis**:
+
 - **15:30**: Device powers up, detects hub mode (D3=LOW)
 - **15:31**: Blynk Edgent starts (ready for BLE provisioning)
 - **15:45**: User enters Wi-Fi SSID and password
@@ -212,6 +225,7 @@ Node 4 Battery Level: 5 %
 - **16:06**: Connected to Blynk! ✅
 
 **Expected in Blynk App**:
+
 - Device shows as "ONLINE"
 - Ready to open pairing window for nodes
 
@@ -242,6 +256,7 @@ Node 4 Battery Level: 5 %
 ```
 
 **Analysis**:
+
 - **30:123**: Node 1 measurement arrives (from 30 min ago)
 - **30:234-30:378**: Hub publishes all 25+ datastreams
   - V0–V3: Node temperatures
@@ -253,6 +268,7 @@ Node 4 Battery Level: 5 %
 - **30:377**: endGroup() batches all writes with shared timestamp
 
 **What you'll see in Blynk App**:
+
 - All 4 nodes showing latest readings
 - Hub local sensor showing (if configured)
 - All contact times matching last measurement time
@@ -282,6 +298,7 @@ Node 4 Battery Level: 5 %
 ```
 
 **What you'll see in Blynk App**:
+
 ```
 Node 2 Last Contact: "OFFLINE 03:15 PM"
 Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
@@ -289,6 +306,7 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 ```
 
 **Troubleshooting**:
+
 1. ✅ Check node battery (may be dead)
 2. ✅ Check node is powered on
 3. ✅ Restart node or press RST button to wake from sleep
@@ -315,12 +333,13 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 18:30:53.567 [Node] Searching for a hub (up to 30 seconds)
 ...
 (Discovery continues as normal)
-18:31:12.890 [Node] Paired with hub on channel 6
-18:31:13.123 [Node] Measurement acknowledged at radio level
-18:31:13.890 [Node] Sleeping for 30 minutes
+18:31:12.890 [Node 1] Paired with hub on channel 6
+18:31:13.123 [Node 1] Measurement acknowledged at radio level
+18:31:13.890 [Node 1] Sleeping for 30 minutes
 ```
 
 **Analysis**:
+
 - **00:45**: Device boots, button is held
 - **00:45**: Firmware detects hold and waits for release
 - **00:50**: At 5 seconds, tells user to release button
@@ -346,12 +365,13 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 18:30:55.890 [Node] Pairing reset canceled
 18:30:56.123 [Node] Reading battery and SHT40
 18:30:56.789 [Node 1] SHT40: 72.50 F, 45.23 %RH
-18:30:56.890 [Node] Using saved hub on channel 6
-18:30:57.123 [Node] Measurement acknowledged at radio level
-18:30:57.890 [Node] Sleeping for 30 minutes
+18:30:56.890 [Node 1] Using saved hub on channel 6
+18:30:57.123 [Node 1] Measurement acknowledged at radio level
+18:30:57.890 [Node 1] Sleeping for 30 minutes
 ```
 
 **Analysis**:
+
 - **00:45**: Button held down
 - **00:55**: User still holding at 10+ seconds
 - **00:55**: Reset canceled; node keeps existing pairing ✅
@@ -383,13 +403,14 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 20:20:30.123 [Node 1] Starting
 20:20:30.234 [Node] Reading battery and SHT40
 20:20:30.890 [Node 1] SHT40: 72.50 F, 45.23 %RH
-20:20:30.901 [Node] Using saved hub on channel 6
-20:20:30.950 [Node] Measurement acknowledged at radio level
+20:20:30.901 [Node 1] Using saved hub on channel 6
+20:20:30.950 [Node 1] Measurement acknowledged at radio level
 20:20:31.012 [Node] Pairing cleared; searching for a hub  ← Reset received!
-20:20:31.123 [Node] Sleeping for 30 minutes
+20:20:31.123 [Node 1] Sleeping for 30 minutes
 ```
 
 **Next Node 1 Boot** (30 minutes later):
+
 ```
 20:50:30.123 [Node 1] Starting
 20:50:30.234 [Node] Reading battery and SHT40
@@ -400,6 +421,7 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 ```
 
 **Timeline**:
+
 - T=0: User sends V40=1 from app
 - T=0: Hub queues reset for all nodes
 - T=~30min: Node 1 wakes, receives reset, clears pairing
@@ -410,22 +432,23 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 
 ## 📊 Serial Output Comparison Table
 
-| Scenario | Active Time | Key Message | Outcome |
-|----------|-------------|-------------|---------|
-| **New Node** | ~25 sec | "Paired with hub on channel 11" | ✅ Pairing successful |
-| **Saved Hub** | ~2 sec | "Using saved hub on channel 11" | ✅ Fast reboot |
-| **Hub Offline** | ~30 sec | "No hub found; retrying..." | ⏳ Sleep 30min; retry |
-| **Sensor Fail** | ~1 sec | "SHT40 init failed" | ⚠️ Sends -999 values |
-| **Low Battery** | ~2 sec | "Node low: 3.25V" | ⚠️ Event triggered |
-| **Button Reset** | ~25 sec | "Pairing cleared; searching" | 🔄 Re-pairs to new hub |
-| **Pairing Window** | Variable | "Waiting for node pairing" | 👂 Listening 2 minutes |
-| **Node Offline** | Variable | "offline after 3 missed" | 📵 No contact >90min |
+| Scenario           | Active Time | Key Message                     | Outcome                |
+| ------------------ | ----------- | ------------------------------- | ---------------------- |
+| **New Node**       | ~25 sec     | "Paired with hub on channel 11" | ✅ Pairing successful  |
+| **Saved Hub**      | ~2 sec      | "Using saved hub on channel 11" | ✅ Fast reboot         |
+| **Hub Offline**    | ~30 sec     | "No hub found; retrying..."     | ⏳ Sleep 30min; retry  |
+| **Sensor Fail**    | ~1 sec      | "SHT40 init failed"             | ⚠️ Sends -999 values   |
+| **Low Battery**    | ~2 sec      | "Node low: 3.25V"               | ⚠️ Event triggered     |
+| **Button Reset**   | ~25 sec     | "Pairing cleared; searching"    | 🔄 Re-pairs to new hub |
+| **Pairing Window** | Variable    | "Waiting for node pairing"      | 👂 Listening 1 minute |
+| **Node Offline**   | Variable    | "offline after 3 missed"        | 📵 No contact >90min   |
 
 ---
 
 ## 🎯 Real-World Testing Guide
 
 ### Test Case 1: Validate First Pairing
+
 1. Power hub; wait for provisioning
 2. Connect to Blynk; open pairing window (V41)
 3. Power node; watch serial output
@@ -434,6 +457,7 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 6. ✅ Expect: Blynk app shows node data
 
 ### Test Case 2: Validate Saved Hub
+
 1. Power hub
 2. Power same node
 3. ✅ Expect: "Using saved hub" message
@@ -441,12 +465,14 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 5. 🚀 Compare to Test Case 1 (12× faster!)
 
 ### Test Case 3: Validate Battery Low Warning
+
 1. Use power supply to drop node battery to 3.25V
 2. Power node
 3. Watch hub serial for low_battery event
 4. ✅ Expect: "low_battery" event in Blynk
 
 ### Test Case 4: Validate Node Offline Detection
+
 1. Keep hub running 90+ minutes without node reporting
 2. ✅ Expect: "offline after 3 missed reports"
 3. ✅ Expect: "OFFLINE HH:MM PM" in Blynk

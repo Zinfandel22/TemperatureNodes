@@ -124,7 +124,7 @@ If node is ALREADY PAIRED and D0 button is HELD:
 │                          💤 DEEP SLEEP                                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-[Node] Sleeping for 30 minutes                        ← Serial stops here
+[Node 1] Sleeping for 30 minutes                      ← Serial stops here
   │
   ├─ Serial.flush() called
   ├─ WiFi stopped (esp_wifi_stop())
@@ -166,7 +166,7 @@ If node is ALREADY PAIRED and D0 button is HELD:
 
 ### STATE 2B: Using Saved Hub ✓
 ```
-[Node] Using saved hub on channel 6
+[Node 1] Using saved hub on channel 6
 ```
 **What it means**: Hub MAC and channel found in NVS storage from prior pairing
 **Expected duration**: <100 ms
@@ -176,7 +176,7 @@ If node is ALREADY PAIRED and D0 button is HELD:
 
 ### STATE 3: Hub Discovered ✓
 ```
-[Node] Paired with hub on channel 6
+[Node 1] Paired with hub on channel 6
 ```
 **What it means**: PAIR_RESPONSE received from hub on this channel
 **Expected duration**: Usually 5-15 seconds (depends on when hub is on this channel)
@@ -189,7 +189,7 @@ If node is ALREADY PAIRED and D0 button is HELD:
 
 ### STATE 4: Sending Measurement ✓
 ```
-[Node] Measurement acknowledged at radio level
+[Node 1] Measurement acknowledged at radio level
 ```
 **What it means**: SensorPacket delivered to hub via ESP-NOW
 **Expected duration**: <100 ms
@@ -211,7 +211,7 @@ If node is ALREADY PAIRED and D0 button is HELD:
 
 ### STATE 6: Deep Sleep ✓
 ```
-[Node] Sleeping for 30 minutes
+[Node 1] Sleeping for 30 minutes
 ```
 **What it means**: 
 - Measurement cycle complete
@@ -231,9 +231,9 @@ Look for **ALL** of these in order:
 [Node 1] Starting                                       ✅ Boot detected
 [Node 1] SHT40: 72.50 F, 45.23 %RH                    ✅ Sensor OK
 [Node] Searching for a hub (up to 30 seconds)         ✅ Discovery starting
-[Node] Paired with hub on channel 6                    ✅ Hub found and channel saved
-[Node] Measurement acknowledged at radio level         ✅ Data sent
-[Node] Sleeping for 30 minutes                         ✅ Ready for next cycle
+[Node 1] Paired with hub on channel 6                  ✅ Hub found and channel saved
+[Node 1] Measurement acknowledged at radio level       ✅ Data sent
+[Node 1] Sleeping for 30 minutes                       ✅ Ready for next cycle
 ```
 
 **Result**: Node will appear in Hub's Blynk app within 5-10 seconds ✅
@@ -279,9 +279,9 @@ Look for **ALL** of these in order:
 18:30:46 [Node] Searching for a hub (up to 30 seconds) ← No hub stored; starting scan
 18:30:47 [Node] Discovery send failed: ...             ← Normal on channel switches
 18:30:52 [Node] Discovery send failed: ...             ← Trying different channel
-18:31:08 [Node] Paired with hub on channel 11          ← FOUND! ✅
-18:31:08 [Node] Measurement acknowledged at radio level ← Sent! ✅
-18:31:09 [Node] Sleeping for 30 minutes               ← Done
+18:31:08 [Node 1] Paired with hub on channel 11        ← FOUND! ✅
+18:31:08 [Node 1] Measurement acknowledged at radio level ← Sent! ✅
+18:31:09 [Node 1] Sleeping for 30 minutes             ← Done
 ```
 
 **Analysis**:
