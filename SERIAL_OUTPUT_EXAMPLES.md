@@ -293,14 +293,14 @@ Node 4 Battery Level: 5 %
 (Time passes... no new Node 2 reports arrive)
 
 21:30:12.345 [Hub] Node 2 offline after 3 missed reports    ← OFFLINE!
-21:30:12.456 [Blynk] ◀ virtualWrite(V11, "OFFLINE 03:15 PM")
+21:30:12.456 [Blynk] ◀ virtualWrite(V11, "STALE 03:15 PM")
 21:30:12.567 [Blynk] logEvent("node_offline", "Node 2 offline after 3 missed reports")
 ```
 
 **What you'll see in Blynk App**:
 
 ```
-Node 2 Last Contact: "OFFLINE 03:15 PM"
+Node 2 Last Contact: "STALE 03:15 PM"
 Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 ⚠️ NODE_OFFLINE event: "Node 2 offline after 3 missed reports"
 ```
@@ -475,7 +475,7 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 
 1. Keep hub running 90+ minutes without node reporting
 2. ✅ Expect: "offline after 3 missed reports"
-3. ✅ Expect: "OFFLINE HH:MM PM" in Blynk
+3. ✅ Expect: "STALE HH:MM PM" in Blynk
 
 ---
 

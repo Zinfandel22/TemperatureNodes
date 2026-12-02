@@ -25,5 +25,18 @@ int main() {
     localTime.tm_min = 59;
     formatContactTime(localTime, result, sizeof(result));
     assert(strcmp(result, "11:59 PM") == 0);
+
+    char status[16];
+    formatNodeContactStatus(false, "01:07 PM", status, sizeof(status));
+    assert(strcmp(status, "ONLINE 01:07 PM") == 0);
+    formatNodeContactStatus(true, "01:07 PM", status, sizeof(status));
+    assert(strcmp(status, "STALE 01:07 PM") == 0);
+    formatNodeContactStatus(false, "--:--", status, sizeof(status));
+    assert(strcmp(status, "ONLINE --:--") == 0);
+    formatNodeContactStatus(true, "--:--", status, sizeof(status));
+    assert(strcmp(status, "STALE --:--") == 0);
+
+    assert(!nodeContactIsStale(100 + 30LL * 60 * 1000000 - 1, 100));
+    assert(nodeContactIsStale(100 + 30LL * 60 * 1000000, 100));
     return 0;
 }

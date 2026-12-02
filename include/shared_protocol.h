@@ -46,6 +46,7 @@ struct SensorPacket {
     float    temperatureF;     // Temperature in Fahrenheit
     float    humidityPct;      // Relative humidity percentage
     float    batteryVolts;     // Battery voltage
+    uint8_t  batteryPct;       // Battery percentage calculated by the node (0-100)
     uint32_t bootCount;        // Boot counter for diagnostics
 };
 

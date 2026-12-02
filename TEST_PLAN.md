@@ -43,7 +43,8 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 **Expected Results**:
 - ✅ Template created successfully
-- ✅ All 10 datastreams present (V0-V3, V4-V7, V8-V9, V10-V14, V20-V23, V30-V33, V40-V41, V100)
+- ✅ All 27 datastreams present (V0-V3, V4-V7, V8-V9, V10-V14, V20-V23, V30-V33, V40-V41, V99, V100)
+- ✅ Min/max ranges per README (numeric datastreams accept -999)
 - ✅ Correct data types: double, integer, string
 - ✅ Template ID and name copied correctly
 
@@ -351,16 +352,17 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 **Steps**:
 1. Establish pairing, then move node out of ESP-NOW range
-2. Wait ~5 minutes (node won't report)
+2. Wait at least 90 minutes without a node report
 3. Watch hub serial for offline detection
 4. Check Blynk app V10 (Node 1 contact time)
 
 **Expected Results**:
 - ✅ After ~90 minutes without report, hub marks node offline
 - ✅ Serial shows: `[Blynk] Event node_offline = Node 1 offline`
-- ✅ Blynk V10 shows: `OFFLINE HH:MM AM/PM` (last contact time)
+- ✅ Blynk V10 shows: `STALE HH:MM AM/PM` (last contact time)
 - ✅ Event triggered only once per transition
-- ✅ When node reports again, status clears
+- ✅ A recent report or a report after recovery shows `ONLINE HH:MM AM/PM`
+- ✅ An unseen node shows `--:--`; a report before clock synchronization shows `ONLINE --:--`
 
 **Pass/Fail**: PASS if offline detection and event fire correctly
 
@@ -470,7 +472,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Expected Results**:
 - ✅ Blynk app accepts string input (up to 128 chars)
 - ✅ Orbs firmware reads V101
-- ✅ Serial shows: `[Orbs] Hub token updated: XXXXXXXX...` (first 8 chars)
+- ✅ Token configuration succeeds without exposing the token in shared serial logs
 - ✅ Token stored in memory for use
 
 **Pass/Fail**: PASS if V101 successfully transmits token to Orbs
@@ -681,7 +683,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 ### CONFIG-2: AUTH Token Security
 
-**Objective**: Verify hub token not exposed in firmware binary
+**Objective**: Verify the hub token is not hardcoded in project source or the distributed firmware image
 
 **Prerequisites**:
 - Hub firmware built
@@ -689,36 +691,35 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Steps**:
 1. Extract binary: `pio run -e firmware`
 2. Use hex viewer to search for Blynk token pattern
-3. Search for `BLYNK_AUTH_TOKEN` or similar
+3. Check source configuration for hardcoded credentials; do not share the token or search results
 
 **Expected Results**:
-- ✅ Token NOT visible in binary (encrypted in NVS storage)
-- ✅ No hardcoded auth strings
-- ✅ Firmware is portable/shareable
+- ✅ No device token is hardcoded in source or the distributed firmware image
+- ✅ The hub receives its token during provisioning; nodes do not require one
+- ✅ This check does not establish whether a provisioned device's storage is encrypted
 
-**Pass/Fail**: PASS if no auth token in binary
+**Pass/Fail**: PASS if the distributed firmware contains no hardcoded device token
 
 ---
 
 ### CONFIG-3: Orbs Token in Firmware
 
-**Objective**: Verify Orbs token (Hub's token) is read-only safe
+**Objective**: Verify optional Orbs access to hub data without assuming the hub token is read-only
 
 **Prerequisites**:
 - Orbs V101 populated with hub token
 
 **Steps**:
-1. Document that token is Hub's read-only External API token
-2. Test that Orbs can only READ data
-3. Attempt to modify hub datastream with Orbs (should fail)
+1. Configure a trusted Orbs device with the hub's token
+2. Verify it can fetch hub data
+3. Check that shared logs and screenshots do not expose the token
 
 **Expected Results**:
-- ✅ Orbs successfully fetches hub data (read)
-- ✅ Orbs cannot publish to hub datastreams (no write permission)
-- ✅ Orbs cannot control hub features (V40, V41, V100)
-- ✅ Read-only token is safe to have in firmware
+- ✅ Orbs successfully fetches hub data
+- ✅ The hub token is treated as a secret, not assumed to be read-only
+- ✅ Sensor nodes are not configured with the token
 
-**Pass/Fail**: PASS if read-only External API validated
+**Pass/Fail**: PASS if the trusted Orbs device fetches hub data without exposing the token
 
 ---
 

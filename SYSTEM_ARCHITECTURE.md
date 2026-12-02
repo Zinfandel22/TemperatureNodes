@@ -32,6 +32,12 @@ You have a **distributed IoT monitoring system** with three components:
 
 ## Component Details
 
+### Authentication and node pairing
+
+The hub is provisioned with a Blynk device auth token and uses it to connect to Blynk. The template ID and name are not that token. Keep the token secret and out of source code and logs.
+
+Sensor nodes use the same firmware in node mode but do not start Blynk, join the Wi-Fi network, or receive or require any Blynk auth token. They save the hub's MAC address and channel for ESP-NOW; this unencrypted pairing does not authenticate either device. Switching a previously provisioned hub to node mode does not erase its existing Blynk configuration.
+
 ### 1. Temperature Nodes (Hub)
 
 **Purpose**: Collect sensor data and publish to Blynk
@@ -76,7 +82,7 @@ loopHub() {
 - SPI shared data/clock, separate chip-select per display
 
 **Configuration via Virtual Pins**:
-- **V101**: Hub AUTH Token (user-entered, read-only External API token from hub)
+- **V101**: Hub AUTH Token (user-entered hub device token used for External API reads)
 - **V99**: Hub connection status ("ONLINE", "OFFLINE", "ERROR")
 
 **Data Fetching**:
@@ -85,7 +91,7 @@ String hubAuthToken = "";  // Read from V101
 
 BLYNK_WRITE(V101) {
     hubAuthToken = param.asString();  // User enters Hub's token
-    Serial.println("Hub token updated: " + hubAuthToken);
+    Serial.println("Hub token updated");
 }
 
 bool fetchHubReadings() {
@@ -168,7 +174,7 @@ Blynk offers `/external/api/batch/update?token=X&V0=val0&V1=val1&...` to batch w
 - ✅ Reduce network traffic
 - ✅ Further reduce latency
 - ❌ Require device auth token (not exposed by BlynkEdgent)
-- ❌ Token is encrypted in NVS storage for security
+- ❌ Requires handling the hub's device token as a secret
 - ❌ Extracting it would violate encapsulation
 
 **Solution**: Protocol-level batching provides optimal results without security concerns.
@@ -179,7 +185,7 @@ Blynk offers `/external/api/batch/update?token=X&V0=val0&V1=val1&...` to batch w
 
 ### How It Works
 
-Orbs devices need the Hub's read-only AUTH token to fetch data via Blynk's External API. Instead of hardcoding secrets, the token is **entered once by the user in the Blynk app** via virtual pin V101:
+Orbs devices use the hub's device auth token to fetch data via Blynk's External API. It is not a read-only credential: possession may permit other operations on the hub's Blynk device. Only enter it on trusted Orbs devices, and keep it out of logs, source code, and shared screenshots. This is separate from sensor node pairing; nodes do not use the token. The token is **entered by the user in the Blynk app** via virtual pin V101:
 
 ```
 User Setup Flow:
@@ -214,7 +220,7 @@ String hubAuthToken = "";
 // Read Hub token when user enters it in app
 BLYNK_WRITE(V_HUB_TOKEN) {
     hubAuthToken = param.asString();
-    Serial.println("[Orbs] Hub token updated: " + hubAuthToken.substring(0, 8) + "...");
+    Serial.println("[Orbs] Hub token updated");
     Blynk.logEvent("hub_token_configured");
 }
 
@@ -441,17 +447,19 @@ Hub data received and displayed
 
 ## Specifications
 
-### Hub Datastreams (18 total)
+### Hub Datastreams (26 hub-published/controlled, plus V99)
 - **V0–V3**: Node 1–4 temperatures (°F, double)
 - **V4–V7**: Node 1–4 humidity (%RH, double)
 - **V8–V9**: Hub local temp/humidity (double)
-- **V10–V13**: Node 1–4 contact time (string, HH:MM AM/PM)
+- **V10–V13**: Node 1–4 contact status and time (string, `ONLINE HH:MM AM/PM`, `STALE HH:MM AM/PM` after 30 minutes without a report, or `--:--` if unseen)
 - **V14**: Hub local sensor contact time (string)
 - **V20–V23**: Node 1–4 battery voltage (V, double)
 - **V30–V33**: Node 1–4 battery percentage (%, integer)
 - **V40**: Reset pairing (integer, 0–1)
 - **V41**: Start pairing (integer, 0–1)
+- **V99**: Hub connection status (string; written by Orbs, unused by hub firmware)
 - **V100**: Demo mode toggle (integer, 0–1)
+- **Ranges**: V0–V9 min -999 (max 150 °F / 100 %RH), V20–V23 min -999 (max 5 V), V30–V33 min -999 (max 100 %), V40/V41/V100 0–1. The hub publishes `-999` for no data, and `30` °F / `0` % for a failed node sensor.
 
 ### Orbs Datastreams (Configuration & Status)
 - **V0–V9**: Display data (mirrored from hub—temperatures, humidity, hub local)
@@ -473,7 +481,7 @@ Hub data received and displayed
 ### Update Frequencies
 - **Hub publish**: 30–60 seconds (from start of deep sleep)
 - **Orbs fetch**: 10 seconds
-- **Node report**: ~30 minutes (nodes sleep between readings)
+- **Node report**: ~10 minutes (nodes sleep between readings)
 
 ### Hardware Requirements
 - **Hub**: ESP32-S3, Wi-Fi 2.4 GHz, Blynk connection, ESP-NOW RX

@@ -329,7 +329,7 @@
 3. Check hub still online and pairing open
 4. Wait for node's next wake-up (up to 30 min)
 
-📍 **Next**: Blynk shows "OFFLINE HH:MM PM"
+📍 **Next**: Blynk shows "STALE HH:MM PM"
 
 ---
 

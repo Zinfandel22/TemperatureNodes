@@ -27,7 +27,7 @@ All boards use the same firmware. A jumper sampled at boot selects the role:
 
 Restart the board after changing the role jumper. Node IDs are selected separately using D1 and D2.
 
-- **Nodes** do not use Blynk or join the Wi-Fi network. They read their ID, SHT40, and battery voltage, attempt to send a measurement to the hub, then sleep for 30 minutes. The interval is measured from the start of deep sleep, not from a fixed clock schedule.
+- **Nodes** do not use Blynk or join the Wi-Fi network. They read their ID, SHT40, and battery voltage, attempt to send a measurement to the hub, then sleep for 10 minutes. The interval is measured from the start of deep sleep, not from a fixed clock schedule.
 - **Hub** stays powered on, uses Blynk provisioning to join Wi-Fi, receives ESP-NOW packets asynchronously when its Wi-Fi station interface is running, and publishes the latest pending measurement for each node when connected to Blynk. It can also read a locally connected SHT40. Provisioning uses BLE, not a Wi-Fi access point.
 
 The hub retains at most one pending packet per node; a newer packet replaces an older one. ESP-NOW packets and pairing are **unencrypted and unauthenticated**: a pairing window does not prevent impersonation or protect readings and control messages.
@@ -66,11 +66,15 @@ The firmware enables pull-ups briefly to sample D1, D2, and D3, then changes the
 
 For each node, connect two equal 220 kΩ resistors in series between battery positive and GND. Connect their midpoint to A0 and connect a 100 nF capacitor between A0 and GND. The firmware assumes a 2:1 divider. The divider draws approximately 9.5 µA at 4.2 V.
 
-The reported battery percentage is a linear estimate from 3.20 V (0%) to 4.20 V (100%), clamped to that range; it is not a calibrated state-of-charge measurement.
+The reported battery percentage is a piecewise-linear interpolation of a 16-point LiPo discharge table, from 3.20 V (0%) to 4.05 V (100%), clamped to that range (for example 3.72 V is 20% and 3.80 V is 50%); it is not a calibrated state-of-charge measurement.
 
 ## Blynk account requirement
 
 A [Blynk](https://www.blynk.io/) account is required to provision the hub and view its measurements or use the pairing controls. The nodes communicate with the hub over ESP-NOW and do not need separate Blynk accounts or devices.
+
+The hub's Blynk device auth token (sometimes called an AUTH key) is supplied during Blynk.Edgent provisioning. Treat it as a secret: do not put it in source code, logs, or shared screenshots. The template ID and name in `BlynkSettings.h` identify the template; they are not the device auth token.
+
+**Nodes do not have or need a Blynk auth token**, and the hub's token is not entered on or sent to them. All boards use the same firmware, but node mode does not start Blynk provisioning. Instead, a node saves the hub's MAC address and Wi-Fi channel when pairing over ESP-NOW. This pairing is not authentication and is unencrypted. A board previously provisioned as a hub may retain its old Blynk configuration when switched to node mode; selecting node mode does not erase it.
 
 1. [Sign up for Blynk](https://blynk.cloud/dashboard/register) or sign in to [Blynk.Console](https://blynk.cloud/dashboard/login). See [Blynk's getting started guide](https://docs.blynk.io/en/getting-started) for account and app setup.
 2. Create or access a device template in the console, configure the datastreams and event below, and set up dashboard widgets as needed. Copy that template's ID and name into [`src/hub/BlynkSettings.h`](src/hub/BlynkSettings.h); the values currently in this project refer to an existing template and may not be accessible from your account.
@@ -90,7 +94,23 @@ Configure these virtual pins in the Blynk template:
 | Node 4           | V3                       | V7                     | V13                                     | V23                         | V33                        |
 | Hub local sensor | V8                       | V9                     | V14                                     | -                           | -                          |
 
-Node contact time is the time the hub last received a sensor report; V14 shows the time of the hub's last local reading. Times are US Pacific, including daylight saving time, and do not include a date. The hub synchronizes its clock over the internet using NTP. `--:--` means there is no reading since the hub restarted, or that the reading arrived before the clock was synchronized; a new reading after synchronization supplies the time. After 90 minutes without a report (approximately three 30-minute wake periods), the node datastream shows `OFFLINE` followed by the last contact time, and the hub sends a `node_offline` event once until that node reports again. Offline status is checked about once a minute while connected to Blynk. If a node's SHT40 initialization or read fails, it sends `-999` for both temperature and humidity. The hub does not publish local readings if its sensor fails initialization; a subsequent read failure reports `-999`.
+Recommended template settings. The hub publishes `-999` as a "no data" value, so every numeric datastream it writes must accept `-999`; Blynk can clamp or reject values outside the configured range.
+
+| Pins          | Name in template        | Type    | Min  | Max | Default | Units |
+| ------------- | ----------------------- | ------- | ---- | --- | ------- | ----- |
+| V0–V3, V8     | Temp1–4, TempH          | Double  | -999 | 150 | 63      | °F    |
+| V4–V7, V9     | Hum1–4, HumH            | Double  | -999 | 100 | 0       | %     |
+| V10–V14       | SyncState1–4, SyncHubState | String | -   | -   | 00:00   | -     |
+| V20–V23       | Batt1V–Batt4V           | Double  | -999 | 5   | 0       | V     |
+| V30–V33       | Batt1PCT–Batt4PCT       | Integer | -999 | 100 | 0       | %     |
+| V40, V41, V100 | Reset Pairing, Init Pairing, DEMO | Integer | 0 | 1 | 0     | -     |
+| V99           | Hub Connection Status   | String  | -    | -   | -       | -     |
+
+V99 is not read or written by the hub firmware; the companion Orbs display writes its connection status there. The battery datastreams (V20–V23, V30–V33) must have a minimum of `-999` because the hub publishes `-999` for a node that has not reported.
+
+Node contact time is the time the hub last received a sensor report, not its age. V10–V13 show `ONLINE HH:MM AM/PM` for a recent report and `STALE HH:MM AM/PM` after 30 minutes without a report (three 10-minute wake periods). The hub sends a `node_offline` event once until that node reports again; stale status is checked about once a minute while connected to Blynk. An unseen node shows `--:--` since the hub restarted. If a report arrived before clock synchronization, its status is `ONLINE --:--` or `STALE --:--` until a new report arrives after synchronization.
+
+V14 shows the time of the hub's last local reading without an online/offline prefix, or `--:--` if unavailable. Times are US Pacific, including daylight saving time, and do not include a date. The hub synchronizes its clock over the internet using NTP. If a node's SHT40 initialization or read fails, it sends `-999` for both temperature and humidity, and the hub publishes the temperature as `30` and humidity as `0`. The hub applies the same rule to its own sensor: if its SHT40 fails initialization or a read, V8 is `30` and V9 is `0`.
 
 Create Blynk events with the codes `node_offline` and `low_battery` for alerts. The hub emits `low_battery` when a node reports a voltage **greater than 2.50 V and less than 3.40 V**.
 
@@ -104,7 +124,7 @@ Use a push button that sends `1` for V40 and a switch for V41. The hub writes `0
 
 In demo mode the hub publishes independently randomized temperatures (65.0–80.0 °F) and humidity (35.0–65.0 %RH) for itself and all four nodes immediately and every 30 seconds. Node battery values are simulated as 3.8 V and 75%, and V10–V14 show `ONLINE` and a simulated contact time (`--:--` if the clock is not synchronized). These values do not reflect actual sensor, connection, or battery status. Pairing and real measurements continue, but low-battery and offline alerts are suppressed until demo mode is turned off.
 
-When demo mode is turned off, the hub republishes the latest real readings and contact status; it checks for overdue offline alerts and reports low battery on any new node report received during the demo. If there is no real reading since the hub restarted, it publishes `-999` for that source's temperature and humidity, and for an unseen node's battery voltage and percentage; contact is `--:--`. Configure the relevant numeric datastreams to accept `-999`, and ensure the contact string datastreams and widgets can display `ONLINE` followed by the time. Real measurements may otherwise take up to 30 minutes to arrive; restart a node to make it report sooner.
+When demo mode is turned off, the hub republishes the latest real readings and contact status; it checks for overdue offline alerts and reports low battery on any new node report received during the demo. The hub saves each node's latest report to flash and restores it after a restart or power loss, so it republishes the last known values marked `STALE` (with the original contact time) until the node reports again; no `node_offline` event is sent for restored values. If a node has never reported (nothing saved), the hub publishes `-999` for that source's temperature and humidity, and for its battery voltage and percentage; contact is `--:--`. Configure the relevant numeric datastreams to accept `-999`, and ensure the contact string datastreams and widgets can display `ONLINE` or `STALE` followed by the time. Real measurements may otherwise take up to 10 minutes to arrive; restart a node to make it report sooner.
 
 ## Configuration and build
 
@@ -126,7 +146,7 @@ PlatformIO installs Blynk 1.4.0 and the official Blynk.Edgent 0.9.0 release as d
    ```
 
 6. Connect the role and node ID jumpers as shown above, assigning a unique ID to each node, then restart each board. On the hub, use the Blynk IoT app's **Add new device** / **Find devices nearby** flow with Bluetooth enabled to provision Wi-Fi and the device auth token. The app must have access to the matching template.
-7. Once the hub is connected, open a pairing window with V41 or a short click of the D0 button. Power up or restart each unpaired node during that window. Each node scans for up to 30 seconds, discovers the hub's MAC and channel, and saves them across deep sleep and restarts. If discovery fails, it sleeps for 30 minutes before trying again; open another window around its next wake or restart it during an open window.
+7. Once the hub is connected, open a pairing window with V41 or a short click of the D0 button. Power up or restart each unpaired node during that window. Each node scans for up to 30 seconds, discovers the hub's MAC and channel, and saves them across deep sleep and restarts. If discovery fails, it sleeps for 10 minutes before trying again; open another window around its next wake or restart it during an open window.
 
 ### Resetting or changing the hub
 
@@ -145,7 +165,7 @@ The serial monitor uses 115200 baud. A momentary button between D0 and GND opens
 - On the hub, `Wi-Fi connected to access point; waiting for IP address` means association succeeded, not that an IP address has been assigned. A successful connection continues with `Wi-Fi connected and IP address acquired`, `CONNECTING CLOUD`, and `RUNNING` / `Blynk connected`.
 - If the hub stays without an IP address, check that the router's 2.4 GHz network has DHCP enabled, available addresses, and no access filter blocking the hub. A disconnect reason of `202` means authentication failed; a later successful connection means a retry recovered.
 - Pairing requires an active Wi-Fi and Blynk connection. `Waiting for node pairing` appears only while the one-minute window is open; activate it with V41 or a short D0 button click on the hub.
-- Hub and node serial output includes SHT40 readings in °F and %RH; nodes also log battery voltage and estimated percentage, and the hub logs received node readings when publishing them. Both use `°F = °C × 1.8 + 32` (0 °C is 32 °F, and 32 °C is 89.6 °F). There is no firmware default of 32 °F or 89.6 °F: the hub publishes node temperatures only after receiving reports, and Blynk may display a previously stored or configured value before then. Compare the node, hub, and dashboard readings, check V10–V14 for contact times, and verify widget/datastream pin assignments, units, and ranges. Restart a node to sample immediately rather than waiting up to 30 minutes. If a sensor fails, check its power and I2C wiring; if the hub reads warmer than a nearby node, check sensor placement and heat from the powered board.
+- Hub and node serial output includes SHT40 readings in °F and %RH; nodes also log battery voltage and estimated percentage, and the hub logs received node readings when publishing them. Both use `°F = °C × 1.8 + 32` (0 °C is 32 °F, and 32 °C is 89.6 °F). There is no firmware default of 32 °F or 89.6 °F: the hub publishes node temperatures only after receiving reports, and Blynk may display a previously stored or configured value before then. Compare the node, hub, and dashboard readings, check V10–V14 for contact times, and verify widget/datastream pin assignments, units, and ranges. Restart a node to sample immediately rather than waiting up to 10 minutes. If a sensor fails, check its power and I2C wiring; if the hub reads warmer than a nearby node, check sensor placement and heat from the powered board.
 
 ## Project layout
 

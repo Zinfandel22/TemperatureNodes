@@ -447,13 +447,13 @@ As user provisions hub via BLE, you'll see these in order:
 ```
 - **When**: Node hasn't reported for 90 minutes (3 × 30-min sleep cycle)
 - **What it means**: Node considered OFFLINE
-  - Last contact: show timestamp "15:30" or "OFFLINE 15:30"
+  - Last contact: `ONLINE 03:30 PM` while recent, or `STALE 03:30 PM` after the timeout
   - Likely causes:
     - Node powered off
     - Node pairing cleared
     - Persistent radio interference
     - Node stuck in restart loop
-- **Action**: Blynk app shows "OFFLINE" status for that node
+- **Action**: Blynk app shows "STALE" status for that node
 - **Recovery**: Check node battery, re-pair if needed
 
 ---

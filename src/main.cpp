@@ -22,14 +22,13 @@ bool isHub = false;
 constexpr uint32_t HUB_LOCAL_INTERVAL = 30UL * 60UL * 1000UL;
 constexpr uint32_t HUB_PAIRING_WINDOW = 60UL * 1000UL;
 constexpr uint32_t CONTACT_STATUS_INTERVAL = 60UL * 1000UL;
-constexpr uint32_t NODE_OFFLINE_ATTEMPTS = 3;
-constexpr int64_t NODE_OFFLINE_US = NODE_OFFLINE_ATTEMPTS * 30LL * 60LL * 1000000LL;
 constexpr char PACIFIC_TIME_ZONE[] = "PST8PDT,M3.2.0,M11.1.0";
 constexpr uint8_t RESET_ALL_NODES = (1U << MAX_REMOTE_NODES) - 1;
 const uint8_t BROADCAST_MAC[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
 struct NodeSlot {
     bool hasNewData;
+    bool saveReading;
     bool hasContact;
     bool offlineAlertSent;
     int64_t lastContactUs;
@@ -49,6 +48,14 @@ struct HubResetState {
     uint8_t pendingMask;
 };
 
+constexpr uint32_t STORED_READING_MAGIC = 0x4E524431;
+
+struct StoredReading {
+    uint32_t magic;
+    SensorPacket packet;
+    int64_t contactTime;
+};
+
 NodeSlot nodeSlots[MAX_REMOTE_NODES] = {};
 portMUX_TYPE nodeSlotsMux = portMUX_INITIALIZER_UNLOCKED;
 bool hasLocalSensor = false;
@@ -63,6 +70,8 @@ bool hubPairingSwitchOn = false;
 uint32_t hubPairingStarted = 0;
 unsigned long lastContactStatusPublishMs = 0;
 Preferences hubPreferences;
+Preferences hubReadingStore;
+bool hubReadingStoreReady = false;
 bool hubResetStoreReady = false;
 HubResetState hubResetState = {};
 DemoMode demoMode;
@@ -87,6 +96,24 @@ String formatLastContact(time_t contactTime) {
     return String(result);
 }
 
+constexpr float SENSOR_FAILED_TEMPERATURE_F = 30.0f;
+constexpr float SENSOR_FAILED_HUMIDITY_PCT = 0.0f;
+
+float publishedTemperature(float temperatureF) {
+    return temperatureF <= -999.0f ? SENSOR_FAILED_TEMPERATURE_F : temperatureF;
+}
+
+float publishedHumidity(float humidityPct) {
+    return humidityPct <= -999.0f ? SENSOR_FAILED_HUMIDITY_PCT : humidityPct;
+}
+
+String formatNodeContact(bool stale, time_t contactTime) {
+    char result[16];
+    String time = formatLastContact(contactTime);
+    formatNodeContactStatus(stale, time.c_str(), result, sizeof(result));
+    return String(result);
+}
+
 void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingData, int len) {
     if (!recv_info || !recv_info->src_addr || !incomingData) return;
     if (len == sizeof(SensorPacket)) {
@@ -96,12 +123,14 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
         uint8_t idx = tempPacket.nodeId - 1;
         int64_t contactUs = esp_timer_get_time();
         time_t contactTime = time(nullptr);
-        Serial.printf("[Hub] Received measurement from Node %u: %.1f F, %.0f %%RH, %.2f V\n", 
-                      tempPacket.nodeId, tempPacket.temperatureF, tempPacket.humidityPct, tempPacket.batteryVolts);
+        Serial.printf("[Hub] Received measurement from Node %u:         %.1f F, %.0f %%RH, %.2f V, %u%%\n",
+                              tempPacket.nodeId, tempPacket.temperatureF, tempPacket.humidityPct, tempPacket.batteryVolts,
+                              static_cast<unsigned>(tempPacket.batteryPct));
         Serial.flush();
         portENTER_CRITICAL(&nodeSlotsMux);
         nodeSlots[idx].packet = tempPacket;
         nodeSlots[idx].hasNewData = true;
+        nodeSlots[idx].saveReading = true;
         nodeSlots[idx].hasContact = true;
         nodeSlots[idx].lastContactUs = contactUs;
         nodeSlots[idx].lastContactTime = contactTime;
@@ -126,6 +155,9 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
             nodeSlots[idx].resetAckNonce = control.nonce;
         }
         portEXIT_CRITICAL(&nodeSlotsMux);
+    } else {
+        Serial.printf("[Hub] Ignored ESP-NOW packet with unexpected length %d (expected %u); reflash all nodes with the same firmware as the hub\n",
+                      len, static_cast<unsigned>(sizeof(SensorPacket)));
     }
 }
 
@@ -177,7 +209,9 @@ void openHubPairing() {
 
 BLYNK_WRITE(V41) {
     int value = param.asInt();
+    Serial.printf("[Hub] V41 write received: %d\n", value);
     if (value == 1) {
+        Serial.println("[Hub] Pairing initiated by V41");
         openHubPairing();
         if (!hubPairingOpen) loggedBlynk.virtualWrite(V41, 0);
     } else if (value == 0) {
@@ -193,7 +227,8 @@ BLYNK_WRITE(V41) {
 }
 
 BLYNK_CONNECTED() {
-    Serial.println("[Blynk] Requesting V100 sync");
+    Serial.println("[Blynk] Requesting V41 and V100 sync");
+    Blynk.syncVirtual(V41);
     Blynk.syncVirtual(V100);
 }
 
@@ -228,12 +263,25 @@ void processHubControl() {
         snapshot.pairNonce = nodeSlots[i].pairNonce;
         memcpy(snapshot.sourceMac, nodeSlots[i].sourceMac, 6);
         memcpy(snapshot.pairingMac, nodeSlots[i].pairingMac, 6);
+        snapshot.saveReading = nodeSlots[i].saveReading;
+        snapshot.packet = nodeSlots[i].packet;
+        snapshot.lastContactTime = nodeSlots[i].lastContactTime;
+        nodeSlots[i].saveReading = false;
         nodeSlots[i].resetAck = false;
         nodeSlots[i].resetCheck = false;
         nodeSlots[i].pairRequest = false;
         portEXIT_CRITICAL(&nodeSlotsMux);
 
         uint8_t nodeId = i + 1;
+        if (snapshot.saveReading && hubReadingStoreReady) {
+            StoredReading stored = {STORED_READING_MAGIC, snapshot.packet,
+                                    static_cast<int64_t>(snapshot.lastContactTime)};
+            char key[4];
+            snprintf(key, sizeof(key), "n%u", nodeId);
+            if (hubReadingStore.putBytes(key, &stored, sizeof(stored)) != sizeof(stored)) {
+                Serial.printf("[Hub] Failed to save last reading for node %u\n", nodeId);
+            }
+        }
         if (snapshot.resetAck && snapshot.resetAckNonce == hubResetState.generation &&
             (hubResetState.pendingMask & (1U << i)) && clearResetForNode(nodeId)) {
             Serial.printf("[Hub] Pairing cleared for node %u\n", nodeId);
@@ -244,7 +292,7 @@ void processHubControl() {
             memcpy(response.nodeMac, snapshot.pairingMac, 6);
             esp_err_t result = esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&response), sizeof(response));
             if (result == ESP_OK) {
-                Serial.printf("[Hub] Pairing successful for Node %u\n", nodeId);
+                Serial.printf("[Hub] Pairing confirmed for Node %u\n", nodeId);
                 Serial.flush();
             } else {
                 Serial.printf("[Hub] Pairing response for node %u failed: %s\n", nodeId, esp_err_to_name(result));
@@ -263,9 +311,21 @@ void processHubControl() {
 }
 
 uint8_t lipoVoltsToPercent(float volts) {
-    if (volts >= 4.20f) return 100;
-    if (volts <= 3.20f) return 0;
-    return static_cast<uint8_t>(((volts - 3.20f) / (4.20f - 3.20f)) * 100.0f);
+    constexpr uint8_t NUM_POINTS = 16;
+    constexpr float vTable[NUM_POINTS] = {3.20f, 3.35f, 3.45f, 3.54f, 3.66f, 3.72f, 3.73f, 3.75f,
+                                          3.78f, 3.80f, 3.84f, 3.86f, 3.89f, 3.92f, 3.98f, 4.05f};
+    constexpr float socTable[NUM_POINTS] = {0.0f, 1.8f, 3.3f, 5.0f, 10.0f, 20.0f, 25.0f, 30.0f,
+                                            40.0f, 50.0f, 60.0f, 70.0f, 75.0f, 80.0f, 90.0f, 100.0f};
+
+    if (!(volts > vTable[0])) return 0;
+    if (volts >= vTable[NUM_POINTS - 1]) return 100;
+    for (uint8_t i = 0; i < NUM_POINTS - 1; i++) {
+        if (volts <= vTable[i + 1]) {
+            float fraction = (volts - vTable[i]) / (vTable[i + 1] - vTable[i]);
+            return static_cast<uint8_t>(socTable[i] + fraction * (socTable[i + 1] - socTable[i]) + 0.5f);
+        }
+    }
+    return 100;
 }
 
 void onHubWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
@@ -337,6 +397,27 @@ void setupHub() {
     if (!hubResetStoreReady) {
         Serial.println("[Hub] Pairing reset storage unavailable");
     }
+    hubReadingStoreReady = hubReadingStore.begin("hub-last", false);
+    if (!hubReadingStoreReady) {
+        Serial.println("[Hub] Last reading storage unavailable");
+    }
+    for (uint8_t i = 0; hubReadingStoreReady && i < MAX_REMOTE_NODES; i++) {
+        char key[4];
+        snprintf(key, sizeof(key), "n%u", i + 1);
+        StoredReading stored;
+        if (hubReadingStore.getBytesLength(key) != sizeof(stored) ||
+            hubReadingStore.getBytes(key, &stored, sizeof(stored)) != sizeof(stored) ||
+            stored.magic != STORED_READING_MAGIC || stored.packet.nodeId != i + 1 ||
+            stored.packet.batteryPct > 100) {
+            continue;
+        }
+        nodeSlots[i].packet = stored.packet;
+        nodeSlots[i].hasContact = true;
+        nodeSlots[i].lastContactTime = static_cast<time_t>(stored.contactTime);
+        nodeSlots[i].lastContactUs = esp_timer_get_time() - NODE_OFFLINE_US;
+        nodeSlots[i].offlineAlertSent = true;
+        Serial.printf("[Hub] Restored last reading for Node %u (stale until it reports)\n", i + 1);
+    }
     interaction.onPairingRequest(openHubPairing);
     interaction.begin();
     WiFi.onEvent(onHubWiFiEvent);
@@ -400,12 +481,14 @@ void loopHub() {
     for (uint8_t i = 0; !demoMode.enabled() && i < MAX_REMOTE_NODES; i++) {
         SensorPacket pkt;
         time_t contactTime = 0;
+        int64_t contactUs = 0;
         portENTER_CRITICAL(&nodeSlotsMux);
         bool hasNewData = nodeSlots[i].hasNewData;
         bool hasContact = nodeSlots[i].hasContact;
         if (hasNewData || (restoreRealReadings && hasContact)) {
             memcpy(&pkt, &nodeSlots[i].packet, sizeof(SensorPacket));
             contactTime = nodeSlots[i].lastContactTime;
+            contactUs = nodeSlots[i].lastContactUs;
         }
         if (hasNewData) {
             nodeSlots[i].hasNewData = false;
@@ -414,13 +497,17 @@ void loopHub() {
         portEXIT_CRITICAL(&nodeSlotsMux);
 
         if (hasNewData || (restoreRealReadings && hasContact)) {
-            Serial.printf("[Hub] Node %u report: %.2f F, %.2f %%RH\n",
-                          static_cast<unsigned>(pkt.nodeId), pkt.temperatureF, pkt.humidityPct);
-            loggedBlynk.virtualWrite(i,      pkt.temperatureF);
-            loggedBlynk.virtualWrite(i + 4,  pkt.humidityPct);
-            loggedBlynk.virtualWrite(i + 10, formatLastContact(contactTime));
+            Serial.printf("[Hub] Node %u report:             %.2f F, %.2f %%RH, %.2f V, %u%%\n",
+                                      static_cast<unsigned>(pkt.nodeId), pkt.temperatureF, pkt.humidityPct,
+                                      pkt.batteryVolts, static_cast<unsigned>(pkt.batteryPct));
+            loggedBlynk.virtualWrite(i,      publishedTemperature(pkt.temperatureF));
+            loggedBlynk.virtualWrite(i + 4,  publishedHumidity(pkt.humidityPct));
+            if (hasNewData) {
+                loggedBlynk.virtualWrite(i + 10, formatNodeContact(
+                    nodeContactIsStale(esp_timer_get_time(), contactUs), contactTime));
+            }
             loggedBlynk.virtualWrite(i + 20, pkt.batteryVolts);
-            loggedBlynk.virtualWrite(i + 30, lipoVoltsToPercent(pkt.batteryVolts));
+            loggedBlynk.virtualWrite(i + 30, pkt.batteryPct);
 
             if (hasNewData && pkt.batteryVolts > 2.50f && pkt.batteryVolts < 3.40f) {
                 loggedBlynk.logEvent("low_battery", String("Node ") + pkt.nodeId + " low: " + String(pkt.batteryVolts, 2) + "V");
@@ -445,9 +532,9 @@ void loopHub() {
             portEXIT_CRITICAL(&nodeSlotsMux);
 
             if (hasContact) {
-                if (esp_timer_get_time() - lastContactUs >= NODE_OFFLINE_US) {
+                if (nodeContactIsStale(esp_timer_get_time(), lastContactUs)) {
                     loggedBlynk.virtualWrite(i + 10,
-                                       "OFFLINE " + formatLastContact(contactTime));
+                                       formatNodeContact(true, contactTime));
                     if (!offlineAlertSent) {
                         bool sendAlert = false;
                         portENTER_CRITICAL(&nodeSlotsMux);
@@ -465,19 +552,19 @@ void loopHub() {
                         }
                     }
                 } else {
-                    loggedBlynk.virtualWrite(i + 10, formatLastContact(contactTime));
+                    loggedBlynk.virtualWrite(i + 10, formatNodeContact(false, contactTime));
                 }
             } else {
                 loggedBlynk.virtualWrite(i + 10, "--:--");
             }
         }
 
-        if (hasLocalSensor || restoreRealReadings) {
+        if (restoreRealReadings || lastLocalContactTime != 0) {
             loggedBlynk.virtualWrite(V14, formatLastContact(lastLocalContactTime));
         }
     }
 
-    if (hasLocalSensor && (millis() - lastLocalSampleMs >= HUB_LOCAL_INTERVAL)) {
+    if (millis() - lastLocalSampleMs >= HUB_LOCAL_INTERVAL) {
         lastLocalSampleMs = millis();
         lastLocalReading = readSht40();
         hasLocalReading = true;
@@ -485,13 +572,13 @@ void loopHub() {
                       lastLocalReading.temperatureF, lastLocalReading.humidityPct);
         lastLocalContactTime = time(nullptr);
         if (!demoMode.enabled()) {
-            loggedBlynk.virtualWrite(V8,  lastLocalReading.temperatureF);
-            loggedBlynk.virtualWrite(V9,  lastLocalReading.humidityPct);
+            loggedBlynk.virtualWrite(V8,  publishedTemperature(lastLocalReading.temperatureF));
+            loggedBlynk.virtualWrite(V9,  publishedHumidity(lastLocalReading.humidityPct));
             loggedBlynk.virtualWrite(V14, formatLastContact(lastLocalContactTime));
         }
     } else if (!demoMode.enabled() && restoreRealReadings) {
-        loggedBlynk.virtualWrite(V8, hasLocalReading ? lastLocalReading.temperatureF : -999.0f);
-        loggedBlynk.virtualWrite(V9, hasLocalReading ? lastLocalReading.humidityPct : -999.0f);
+        loggedBlynk.virtualWrite(V8, hasLocalReading ? publishedTemperature(lastLocalReading.temperatureF) : -999.0f);
+        loggedBlynk.virtualWrite(V9, hasLocalReading ? publishedHumidity(lastLocalReading.humidityPct) : -999.0f);
     }
 
     loggedBlynk.endGroup();
@@ -500,7 +587,7 @@ void loopHub() {
 
 constexpr uint8_t  ID_PIN_BIT0        = D1; // GPIO 2
 constexpr uint8_t  ID_PIN_BIT1        = D2; // GPIO 3
-constexpr uint64_t NODE_SLEEP_SECONDS = 30 * 60;
+constexpr uint64_t NODE_SLEEP_SECONDS = 10 * 60;
 constexpr uint8_t  MAX_SEND_RETRIES   = 2;
 constexpr uint32_t PAIR_DISCOVERY_TIME = 30000;
 constexpr uint32_t PAIR_CHANNEL_TIME = 450;
@@ -577,7 +664,8 @@ uint8_t readHardwareNodeId() {
 }
 
 void enterNodeDeepSleep(uint8_t nodeId) {
-    Serial.printf("[Node %u] Sleeping for 30 minutes\n", static_cast<unsigned>(nodeId));
+    Serial.printf("[Node %u] Sleeping for %u minutes\n", static_cast<unsigned>(nodeId),
+                  static_cast<unsigned>(NODE_SLEEP_SECONDS / 60));
     Serial.flush();
     esp_wifi_stop();
     esp_sleep_enable_timer_wakeup(NODE_SLEEP_SECONDS * 1000000ULL);
@@ -770,6 +858,7 @@ void setupNode() {
         .temperatureF = env.temperatureF,
         .humidityPct  = env.humidityPct,
         .batteryVolts = battVolts,
+        .batteryPct   = lipoVoltsToPercent(battVolts),
         .bootCount    = rtcBootCount
     };
 

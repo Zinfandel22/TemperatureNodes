@@ -54,16 +54,16 @@ int main() {
     LoggedBlynk<TestClient, TestOutput> logged(client, output);
 
     logged.virtualWrite(0, 72.345f);
-    logged.virtualWrite(10, "OFFLINE 01:23 PM");
+    logged.virtualWrite(10, "STALE 01:23 PM");
     logged.virtualWrite(30, uint8_t(75));
     logged.virtualWrite(1, -999);
     logged.logEvent("node_offline", std::string("Node 1 offline"));
     assert(client.writes == 4 && client.lastPin == 1 && client.lastNumber == -999);
-    assert(client.lastText == "OFFLINE 01:23 PM");
+    assert(client.lastText == "STALE 01:23 PM");
     assert(client.event == "node_offline" && client.message == "Node 1 offline");
     assert(output.stream.str() ==
            "[Blynk] V0 = 72.345\n"
-           "[Blynk] V10 = OFFLINE 01:23 PM\n"
+           "[Blynk] V10 = STALE 01:23 PM\n"
            "[Blynk] V30 = 75\n"
            "[Blynk] V1 = -999\n"
            "[Blynk] Event node_offline = Node 1 offline\n");

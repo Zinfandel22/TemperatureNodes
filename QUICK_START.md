@@ -29,8 +29,11 @@
    - V20–V23: Node 1–4 battery voltage (double)
    - V30–V33: Node 1–4 battery percentage (integer)
    - V40: Reset pairing (integer)
-   - V41: Start pairing (integer)
-   - V100: Demo mode toggle (integer)
+   - V41: Start pairing (integer, 0–1)
+   - V99: Hub connection status (string; written by Orbs, not used by hub firmware)
+   - V100: Demo mode toggle (integer, 0–1)
+
+   Set the minimum to `-999` on V0–V9 (max 150 for temperatures, 100 for humidity), V20–V23 (max 5) and V30–V33 (max 100): the hub publishes `-999` for "no data" and `30` °F / `0` % when a node's sensor fails. Use min 0, max 1 for V40, V41 and V100.
 
 3. Copy the **template ID** and **template name** from the console
 
@@ -38,7 +41,7 @@
 
 1. Open `src/hub/BlynkSettings.h` in this project
 2. Update `BLYNK_TEMPLATE_ID` and `BLYNK_TEMPLATE_NAME` with your template values
-3. **Do not commit credentials** to version control
+3. Do not add a Blynk auth token or Wi-Fi credentials to the firmware or commit them to version control. The template ID and name are not the hub's device auth token.
 
 ### 3. Build and Flash Hub
 
@@ -69,7 +72,9 @@ Restart the board after changing jumpers.
 2. Go to **Add new device** → **Find devices nearby**
 3. Enable Bluetooth and select your hub
 4. Follow the in-app wizard to connect to Wi-Fi
-5. The app installs the device auth token automatically
+5. The app provisions the hub's device auth token automatically. Keep it private.
+
+Nodes use the same firmware but do not provision with Blynk and do not need their own auth token or the hub's token. They pair with the hub over unauthenticated ESP-NOW and save its MAC address and channel. A board previously used as a hub may still retain its old Blynk configuration when switched to node mode.
 
 ### 6. Test Serial Connection
 
@@ -100,7 +105,7 @@ Expected output:
 
 In the Blynk app dashboard:
 - ✅ All V0–V9 show temperature and humidity values
-- ✅ V10–V14 show "ONLINE" and a recent contact time
+- ✅ V10–V13 show `ONLINE` and a recent contact time; V14 shows the hub's local reading time
 - ✅ V20–V23 show battery voltages (3.0–4.2 V)
 - ✅ V30–V33 show battery percentages (0–100%)
 
@@ -130,6 +135,8 @@ If you have [Temperature Orbs](https://github.com/Zinfandel22/TemperatureOrbs) d
 3. Use Blynk app to provision each Orbs device
 
 ### 3. Enter Hub's AUTH Token into Orbs
+
+This optional step applies to Orbs displays, not sensor nodes. The hub's device token is a secret, not a read-only token; only provide it to a trusted Orbs device and keep it out of logs and shared screenshots.
 
 1. Get Hub's AUTH token:
    - Sign in to Blynk Console
