@@ -47,21 +47,19 @@ Sensor nodes use the same firmware in node mode but do not start Blynk, join the
 - SHT40 temperature/humidity sensor (local)
 - ESP-NOW receiver for remote nodes
 
-**Publishing Pattern** (with protocol-level batching):
+**Publishing Pattern** (with protocol-level batching; writes happen only when there is something new):
 ```cpp
 loopHub() {
-    beginGroup();                    // Batch marker "b"
-    
-    // All 25+ virtualWrite() calls here
-    // - Node 1–4 temps (V0–V3)
-    // - Node 1–4 humidity (V4–V7)
-    // - Hub local temp/humidity (V8–V9)
-    // - Contact times (V10–V14)
-    // - Battery voltages (V20–V23)
-    // - Battery percentages (V30–V33)
-    
+    beginGroup();                    // Batch marker "b" (sent only if a write follows)
+
+    // Event-driven writes, grouped per loop pass:
+    // - New node report: temp (V0–V3), humidity (V4–V7), contact (V10–V13),
+    //   battery volts (V20–V23), battery % (V30–V33)
+    // - Hub local sensor every 30 min: V8, V9, V14
+    // - Contact status (V10–V14): checked every 60 s, written only on change
+
     endGroup();                      // Batch marker "e"
-    // Result: All writes grouped with shared timestamp
+    // Result: writes in the same pass share a timestamp; empty passes send nothing
 }
 ```
 
@@ -69,8 +67,8 @@ loopHub() {
 1. Collects sensor data from local SHT40 and four ESP-NOW nodes
 2. Tracks node contact times and offline status
 3. Groups all writes within `beginGroup()` / `endGroup()`
-4. Publishes to Blynk—all datastreams get same server timestamp
-5. Repeats every 30–60 seconds
+4. Publishes to Blynk—writes in the same group get the same server timestamp
+5. Node data is published on each node report (~10 minutes per node); contact status (V10–V14) is checked every 60 seconds but written only when its text changes, after a Blynk reconnect, demo-mode change, or V100 restore sync
 
 ### 2. Temperature Orbs (Display)
 
@@ -134,7 +132,7 @@ bool fetchHubReadings() {
 
 ### Why Batching Matters
 
-**Without batching**, the hub sends 25+ virtualWrite calls sequentially over ~100 ms:
+**Without batching**, the hub sends several virtualWrite calls sequentially:
 - Each call has slightly different server timestamp
 - Orbs fetch `/getAll` and might receive a mix of old/new values
 - Displays show inconsistent snapshots (some fresh data, some stale)
@@ -155,7 +153,7 @@ void endGroup()   { /* send batch marker "e", log count */ }
 
 // src/main.cpp loopHub() – Wrapped publishing:
 loggedBlynk.beginGroup();     // Line ~378
-  // 25+ virtualWrite() calls
+  // virtualWrite() calls for whatever changed this pass
 loggedBlynk.endGroup();       // Line ~477
 ```
 
@@ -163,10 +161,10 @@ loggedBlynk.endGroup();       // Line ~477
 
 | Before | After |
 |--------|-------|
-| `[Blynk] V0 = 72.5` | `[Blynk] Batch: 25 datastreams` |
+| `[Blynk] V0 = 72.5` | `[Blynk] Batch: 5 datastreams` |
 | `[Blynk] V4 = 45.2` | `with shared timestamp` |
 | `[Blynk] V10 = ...` | (single line, much cleaner) |
-| ... 20+ lines total | |
+| ... one line per write | |
 
 ### Why Not HTTP Batch Endpoint?
 
@@ -310,7 +308,7 @@ Store with shared timestamp
 (All writes assigned same server time)
 ```
 
-**Frequency**: Every 30–60 seconds (measured from start of deep sleep)
+**Frequency**: On each node report (~10 minutes per node), hub local sensor every 30 minutes, and contact status only when it changes (checked every 60 seconds)
 
 ### Orbs Fetching Cycle
 
@@ -338,25 +336,24 @@ Display updated values + timestamp
 
 ### Hub (Before Batching)
 ```
-[Hub] Node 1 report: 72.50 F, 45.20 %RH
+[Hub] Node 1 report:             72.50 F, 45.20 %RH, 3.21 V, 84%
 [Blynk] V0 = 72.50
 [Blynk] V4 = 45.20
 [Blynk] V10 = ONLINE 10:23 PM
 [Blynk] V20 = 3.21
 [Blynk] V30 = 84
-[Hub] Node 2 report: 71.80 F, 46.30 %RH
+[Hub] Node 2 report:             71.80 F, 46.30 %RH, 3.95 V, 75%
 [Blynk] V1 = 71.80
 ...
-← 20+ lines (verbose and hard to scan)
+← one line per write (verbose and hard to scan)
 ```
 
 ### Hub (After Batching)
 ```
-[Hub] Node 1 report: 72.50 F, 45.20 %RH
-[Hub] Node 2 report: 71.80 F, 46.30 %RH
+[Hub] Node 1 report:             72.50 F, 45.20 %RH, 3.21 V, 84%
 [Blynk] Event low_battery = Node 1 low: 3.05V
-[Blynk] Batch: 25 datastreams with shared timestamp
-← 4 lines (clean and clear)
+[Blynk] Batch: 5 datastreams with shared timestamp
+← one batch per node report (clean and clear)
 ```
 
 ### Orbs (Unchanged)
@@ -375,15 +372,16 @@ Hub data received and displayed
 
 ### Hub to Blynk
 
-**Data per cycle**:
-- 25 `virtualWrite()` commands, each ~200 bytes
-- Total: ~5 KB per 30–60 second cycle
-- Bandwidth: ~100 bytes/second
+**Data per node report**:
+- 5 `virtualWrite()` commands (temperature, humidity, contact, battery volts, battery %), each ~200 bytes
+- Total: ~1 KB per node report (~10 minutes per node)
+- Contact status (V10–V14) adds a write only when its text changes, a few times per hour
+- Bandwidth: well under 10 bytes/second on average
 
 **With/without batching**:
-- **Without**: 25 separate TCP connections, 25 packet events
-- **With**: Same 25 commands, one TCP session, batch markers "b" and "e"
-- **Result**: Better efficiency, same bandwidth, shared timestamp
+- **Without**: separate commands, each with its own server timestamp
+- **With**: same commands, batch markers "b" and "e", shared timestamp
+- **Result**: Same bandwidth, shared timestamp within each group
 
 ### Orbs to Blynk
 
@@ -479,7 +477,7 @@ Hub data received and displayed
 | **V101** | **Hub AUTH Token** | **String** | **API token for /getAll** | **Read** (User enters) |
 
 ### Update Frequencies
-- **Hub publish**: 30–60 seconds (from start of deep sleep)
+- **Hub publish**: on each node report (~10 minutes per node); hub sensor every 30 minutes; contact status (V10–V14) only on change
 - **Orbs fetch**: 10 seconds
 - **Node report**: ~10 minutes (nodes sleep between readings)
 

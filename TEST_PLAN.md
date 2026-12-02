@@ -275,12 +275,13 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Steps**:
 1. Watch hub serial for batch messages
 2. Count datastreams per batch
-3. Check timing of batch messages (should be ~30-60s apart)
+3. Check timing of batch messages (one per node report, ~10 minutes per node; hub sensor every 30 minutes)
 4. In Blynk app, check V0-V33 all updated
 
 **Expected Results**:
-- ✅ Serial shows: `[Blynk] Batch: NN datastreams with shared timestamp` (every 30-60s)
-- ✅ Datastream count is 18-25+ (nodes + hub local)
+- ✅ Serial shows: `[Blynk] Batch: NN datastreams with shared timestamp` when a node reports, not every minute
+- ✅ V10–V14 are written only when their text changes (no batch every 60 s while nothing changes)
+- ✅ Datastream count is about 5 per node report, more after a reconnect or restore
 - ✅ No spam of individual `[Blynk] V...` messages (old behavior)
 - ✅ Blynk app shows all values updated within same second
 
@@ -819,7 +820,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 4. Check if memory trends downward (leak) or stable
 
 **Expected Results**:
-- ✅ Hub publishes batch every 30-60 seconds
+- ✅ Hub publishes on each node report (~10 minutes per node), not on a fixed 30-60 second cycle
 - ✅ Blynk connection remains stable
 - ✅ Free heap memory stable (no progressive decrease)
 - ✅ No crashes or unexpected resets

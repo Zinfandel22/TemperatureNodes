@@ -235,50 +235,40 @@ Node 4 Battery Level: 5 %
 
 **Setup**: Hub is provisioned and connected. Node 1 and Node 2 have already paired.
 
-**Terminal Output (recurring every 30-60 seconds)**:
+**Terminal Output (when a node reports, about every 10 minutes per node)**:
 
 ```
-19:16:30.123 [Hub] Node 1 report: 72.50 F, 45.23 %RH
+19:16:30.123 [Hub] Node 1 report:             72.50 F, 45.23 %RH, 4.10 V, 85%
 19:16:30.234 [Blynk] ◀ virtualWrite(V0, 72.50)
 19:16:30.245 [Blynk] ◀ virtualWrite(V4, 45.23)
-19:16:30.256 [Blynk] ◀ virtualWrite(V10, "03:16 PM")
+19:16:30.256 [Blynk] ◀ virtualWrite(V10, "ONLINE 03:16 PM")
 19:16:30.267 [Blynk] ◀ virtualWrite(V20, 4.10)
 19:16:30.278 [Blynk] ◀ virtualWrite(V30, 85)
-19:16:30.289 [Blynk] ◀ virtualWrite(V1, 68.30)
-19:16:30.300 [Blynk] ◀ virtualWrite(V5, 52.10)
-19:16:30.311 [Blynk] ◀ virtualWrite(V11, "03:15 PM")
-19:16:30.322 [Blynk] ◀ virtualWrite(V21, 3.95)
-19:16:30.333 [Blynk] ◀ virtualWrite(V31, 75)
-19:16:30.344 [Blynk] ◀ virtualWrite(V8, 71.20)
-19:16:30.355 [Blynk] ◀ virtualWrite(V9, 46.50)
-19:16:30.366 [Blynk] ◀ virtualWrite(V14, "03:16 PM")
-19:16:30.377 [Blynk] ◀ endGroup()
+19:16:30.289 [Blynk] ◀ endGroup()
 ```
 
 **Analysis**:
 
-- **30:123**: Node 1 measurement arrives (from 30 min ago)
-- **30:234-30:378**: Hub publishes all 25+ datastreams
-  - V0–V3: Node temperatures
-  - V4–V7: Node humidity
-  - V8–V9: Hub local sensor
-  - V10–V14: Contact times
-  - V20–V23: Battery voltages
-  - V30–V33: Battery percentages
-- **30:377**: endGroup() batches all writes with shared timestamp
+- **30:123**: Node 1 measurement arrives
+- **30:234-30:278**: Hub publishes that node's 5 datastreams
+  - V0: temperature, V4: humidity
+  - V10: contact status and time
+  - V20: battery voltage, V30: battery percentage (calculated by the node)
+- **30:289**: endGroup() batches the writes with a shared timestamp
+- Other nodes publish when they report; the hub sensor (V8, V9, V14) publishes every 30 minutes
+- V10–V14 are checked every 60 seconds but written only when the text changes, so no writes appear while nothing changes
 
 **What you'll see in Blynk App**:
 
-- All 4 nodes showing latest readings
-- Hub local sensor showing (if configured)
-- All contact times matching last measurement time
-- Battery voltages and levels updating
+- The reporting node's readings, contact time and battery update
+- Other nodes keep their previous values until they report
+- Hub local sensor updating every 30 minutes
 
 ---
 
 ## 🟡 HUB SCENARIO 3: Node Goes Offline
 
-**Setup**: Node 2 hasn't reported for 90+ minutes (expected: 3 × 30-min cycles).
+**Setup**: Node 2 hasn't reported for 30+ minutes (expected: 3 × 10-min cycles).
 
 **Terminal Output**:
 

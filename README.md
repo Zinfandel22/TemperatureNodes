@@ -101,14 +101,17 @@ Recommended template settings. The hub publishes `-999` as a "no data" value, so
 | V0–V3, V8     | Temp1–4, TempH          | Double  | -999 | 150 | 63      | °F    |
 | V4–V7, V9     | Hum1–4, HumH            | Double  | -999 | 100 | 0       | %     |
 | V10–V14       | SyncState1–4, SyncHubState | String | -   | -   | 00:00   | -     |
+| V15           | Firmware Version        | String  | -    | -   | -       | -     |
 | V20–V23       | Batt1V–Batt4V           | Double  | -999 | 5   | 0       | V     |
 | V30–V33       | Batt1PCT–Batt4PCT       | Integer | -999 | 100 | 0       | %     |
 | V40, V41, V100 | Reset Pairing, Init Pairing, DEMO | Integer | 0 | 1 | 0     | -     |
 | V99           | Hub Connection Status   | String  | -    | -   | -       | -     |
 
+V15 shows the hub's firmware version (`BLYNK_FIRMWARE_VERSION` in `src/hub/BlynkSettings.h`). The hub writes it once per boot, on the first Blynk connection, and both hub and node print it on the serial `Starting` line. Add a V15 string datastream to the Blynk template to display it.
+
 V99 is not read or written by the hub firmware; the companion Orbs display writes its connection status there. The battery datastreams (V20–V23, V30–V33) must have a minimum of `-999` because the hub publishes `-999` for a node that has not reported.
 
-Node contact time is the time the hub last received a sensor report, not its age. V10–V13 show `ONLINE HH:MM AM/PM` for a recent report and `STALE HH:MM AM/PM` after 30 minutes without a report (three 10-minute wake periods). The hub sends a `node_offline` event once until that node reports again; stale status is checked about once a minute while connected to Blynk. An unseen node shows `--:--` since the hub restarted. If a report arrived before clock synchronization, its status is `ONLINE --:--` or `STALE --:--` until a new report arrives after synchronization.
+Node contact time is the time the hub last received a sensor report, not its age. V10–V13 show `ONLINE HH:MM AM/PM` for a recent report and `STALE HH:MM AM/PM` after 30 minutes without a report (three 10-minute wake periods). The hub sends a `node_offline` event once until that node reports again; stale status is checked about once a minute while connected to Blynk, but V10–V14 are written to Blynk only when their text changes (or after a Blynk reconnect, demo-mode change, or V100 restore sync) to reduce message traffic. An unseen node shows `--:--` since the hub restarted. If a report arrived before clock synchronization, its status is `ONLINE --:--` or `STALE --:--` until a new report arrives after synchronization.
 
 V14 shows the time of the hub's last local reading without an online/offline prefix, or `--:--` if unavailable. Times are US Pacific, including daylight saving time, and do not include a date. The hub synchronizes its clock over the internet using NTP. If a node's SHT40 initialization or read fails, it sends `-999` for both temperature and humidity, and the hub publishes the temperature as `30` and humidity as `0`. The hub applies the same rule to its own sensor: if its SHT40 fails initialization or a read, V8 is `30` and V9 is `0`.
 

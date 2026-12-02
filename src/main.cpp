@@ -69,6 +69,7 @@ bool hubPairingOpen = false;
 bool hubPairingSwitchOn = false;
 uint32_t hubPairingStarted = 0;
 unsigned long lastContactStatusPublishMs = 0;
+String lastSentContactStatus[MAX_REMOTE_NODES + 1];  // index 4 is the hub's V14; empty = unknown
 Preferences hubPreferences;
 Preferences hubReadingStore;
 bool hubReadingStoreReady = false;
@@ -78,6 +79,7 @@ DemoMode demoMode;
 bool requestedDemoMode = false;
 bool demoModeRequestPending = false;
 bool restoreRealReadings = false;
+bool firmwareVersionSent = false;
 LoggedBlynk<decltype(Blynk), decltype(Serial)> loggedBlynk(Blynk, Serial);
 
 long demoRandom(long minValue, long maxValue) {
@@ -230,6 +232,11 @@ BLYNK_CONNECTED() {
     Serial.println("[Blynk] Requesting V41 and V100 sync");
     Blynk.syncVirtual(V41);
     Blynk.syncVirtual(V100);
+    if (!firmwareVersionSent) {
+        Blynk.virtualWrite(V15, BLYNK_FIRMWARE_VERSION);
+        firmwareVersionSent = true;
+        Serial.printf("[Blynk] Firmware version %s sent to V15\n", BLYNK_FIRMWARE_VERSION);
+    }
 }
 
 BLYNK_WRITE(V100) {
@@ -461,9 +468,13 @@ void loopHub() {
     BlynkEdgent.run();
     interaction.run();
     processHubControl();
-    if (!Blynk.connected()) return;
+    if (!Blynk.connected()) {
+        for (String &s : lastSentContactStatus) s = "";
+        return;
+    }
 
     if (demoModeRequestPending) {
+        for (String &s : lastSentContactStatus) s = "";
         demoModeRequestPending = false;
         demoMode.setEnabled(requestedDemoMode);
         restoreRealReadings = !requestedDemoMode;
@@ -503,8 +514,10 @@ void loopHub() {
             loggedBlynk.virtualWrite(i,      publishedTemperature(pkt.temperatureF));
             loggedBlynk.virtualWrite(i + 4,  publishedHumidity(pkt.humidityPct));
             if (hasNewData) {
-                loggedBlynk.virtualWrite(i + 10, formatNodeContact(
-                    nodeContactIsStale(esp_timer_get_time(), contactUs), contactTime));
+                String status = formatNodeContact(
+                    nodeContactIsStale(esp_timer_get_time(), contactUs), contactTime);
+                loggedBlynk.virtualWrite(i + 10, status);
+                lastSentContactStatus[i] = status;
             }
             loggedBlynk.virtualWrite(i + 20, pkt.batteryVolts);
             loggedBlynk.virtualWrite(i + 30, pkt.batteryPct);
@@ -531,36 +544,41 @@ void loopHub() {
             bool offlineAlertSent = nodeSlots[i].offlineAlertSent;
             portEXIT_CRITICAL(&nodeSlotsMux);
 
+            String status;
             if (hasContact) {
-                if (nodeContactIsStale(esp_timer_get_time(), lastContactUs)) {
-                    loggedBlynk.virtualWrite(i + 10,
-                                       formatNodeContact(true, contactTime));
-                    if (!offlineAlertSent) {
-                        bool sendAlert = false;
-                        portENTER_CRITICAL(&nodeSlotsMux);
-                        if (!nodeSlots[i].offlineAlertSent &&
-                            nodeSlots[i].lastContactUs == lastContactUs) {
-                            nodeSlots[i].offlineAlertSent = true;
-                            sendAlert = true;
-                        }
-                        portEXIT_CRITICAL(&nodeSlotsMux);
-                        if (sendAlert) {
-                            loggedBlynk.logEvent("node_offline",
-                                           String("Node ") + (i + 1) +
-                                           " offline after " + NODE_OFFLINE_ATTEMPTS +
-                                           " missed reports");
-                        }
+                bool stale = nodeContactIsStale(esp_timer_get_time(), lastContactUs);
+                status = formatNodeContact(stale, contactTime);
+                if (stale && !offlineAlertSent) {
+                    bool sendAlert = false;
+                    portENTER_CRITICAL(&nodeSlotsMux);
+                    if (!nodeSlots[i].offlineAlertSent &&
+                        nodeSlots[i].lastContactUs == lastContactUs) {
+                        nodeSlots[i].offlineAlertSent = true;
+                        sendAlert = true;
                     }
-                } else {
-                    loggedBlynk.virtualWrite(i + 10, formatNodeContact(false, contactTime));
+                    portEXIT_CRITICAL(&nodeSlotsMux);
+                    if (sendAlert) {
+                        loggedBlynk.logEvent("node_offline",
+                                       String("Node ") + (i + 1) +
+                                       " offline after " + NODE_OFFLINE_ATTEMPTS +
+                                       " missed reports");
+                    }
                 }
             } else {
-                loggedBlynk.virtualWrite(i + 10, "--:--");
+                status = "--:--";
+            }
+            if (restoreRealReadings || status != lastSentContactStatus[i]) {
+                loggedBlynk.virtualWrite(i + 10, status);
+                lastSentContactStatus[i] = status;
             }
         }
 
         if (restoreRealReadings || lastLocalContactTime != 0) {
-            loggedBlynk.virtualWrite(V14, formatLastContact(lastLocalContactTime));
+            String status = formatLastContact(lastLocalContactTime);
+            if (restoreRealReadings || status != lastSentContactStatus[MAX_REMOTE_NODES]) {
+                loggedBlynk.virtualWrite(V14, status);
+                lastSentContactStatus[MAX_REMOTE_NODES] = status;
+            }
         }
     }
 
@@ -575,6 +593,7 @@ void loopHub() {
             loggedBlynk.virtualWrite(V8,  publishedTemperature(lastLocalReading.temperatureF));
             loggedBlynk.virtualWrite(V9,  publishedHumidity(lastLocalReading.humidityPct));
             loggedBlynk.virtualWrite(V14, formatLastContact(lastLocalContactTime));
+            lastSentContactStatus[MAX_REMOTE_NODES] = formatLastContact(lastLocalContactTime);
         }
     } else if (!demoMode.enabled() && restoreRealReadings) {
         loggedBlynk.virtualWrite(V8, hasLocalReading ? publishedTemperature(lastLocalReading.temperatureF) : -999.0f);
@@ -899,7 +918,7 @@ void setup() {
 
     Serial.begin(115200);
     delay(500);
-    Serial.printf("[%s] Starting\n", isHub ? "Hub" : "Node");
+    Serial.printf("[%s] Starting, firmware v%s\n", isHub ? "Hub" : "Node", BLYNK_FIRMWARE_VERSION);
     Serial.flush();
 
     if (isHub) {

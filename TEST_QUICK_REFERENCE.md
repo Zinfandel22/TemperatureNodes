@@ -202,7 +202,7 @@ Signed: ________________________   Date: __________
 | Phase | Criteria | Metric |
 |-------|----------|--------|
 | **Hub** | Blynk connectivity | Device shows "RUNNING" in app |
-| **Hub** | Batch publishing | Serial shows "Batch: N datastreams" every 30-60s |
+| **Hub** | Batch publishing | Serial shows "Batch: N datastreams" on each node report (~10 min per node) |
 | **Hub** | Sensor accuracy | Values reasonable for environment (50-85°F, 20-70%RH) |
 | **Nodes** | Pairing success | All 4 nodes pair and report data |
 | **Nodes** | ESP-NOW delivery | Node data reaches hub within 5 seconds |
