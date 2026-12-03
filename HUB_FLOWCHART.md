@@ -19,7 +19,7 @@ flowchart TD
     J --> L[Register pairing button handler and Wi-Fi event handler]
     K --> L
     L --> M[BlynkEdgent.begin]
-    M --> N{Wi-Fi STA started}
+    M --> N[Wi-Fi STA starts]
     N --> O["Disable Wi-Fi sleep, init ESP-NOW, add broadcast peer, register receive callback"]
     O --> P[Edgent connects Wi-Fi then Blynk cloud]
     P --> Q[BLYNK_CONNECTED]
@@ -58,14 +58,15 @@ flowchart TD
     J2 -- no --> K
     J1 --> K
     J3 --> K{60 s since last status check, or restore?}
+    K -- no --> L
     K -- yes --> K1["Compute ONLINE / STALE / --:-- per node, plus hub V14"]
-    K1 --> K2{Status text changed, or restore?}
+    K1 --> K4{Node stale and no alert sent?}
+    K4 -- yes --> K5[Send node_offline event]
+    K4 -- no --> K2
+    K5 --> K2{Status text changed, or restore?}
     K2 -- yes --> K3[Write V10-V14 and update cache]
     K2 -- no --> L
-    K3 --> L
-    K1 --> K4{Stale and no alert sent?}
-    K4 -- yes --> K5[Send node_offline event]
-    K -- no --> L{30 min since hub sample?}
+    K3 --> L{30 min since hub sample?}
     L -- yes --> L1["Read SHT40, write V8, V9, V14 (failed read = 30 F / 0 %)"]
     L -- no --> M
     L1 --> M[endGroup - sends only if something was written]
@@ -77,11 +78,13 @@ flowchart TD
 
 The receive callback runs in the Wi-Fi task and only records data in node slots. `processHubControl()` acts on it in the main loop.
 
+### 3a. Receive callback
+
 ```mermaid
 flowchart TD
     A([ESP-NOW packet received]) --> B{Packet length}
     B -- "SensorPacket" --> C{Node ID 1-4?}
-    C -- no --> X1[Drop]
+    C -- no --> X1([Drop])
     C -- yes --> D["Store in slot, mark new data, contact time, reset check, save-to-flash flag"]
     D --> D1["Serial: Received measurement"]
     B -- "ControlPacket" --> E{Valid magic and source MAC?}
@@ -91,24 +94,39 @@ flowchart TD
     G -- yes --> G1[Record pair request, nonce, node MAC]
     G -- no --> X1
     F -- RESET_ACK --> H[Record reset ack and nonce]
+    F -- other --> X1
     B -- other --> X2["Serial: Ignored packet with unexpected length"]
-
-    D1 --> P
+    D1 --> P([Handled in next processHubControl pass])
     G1 --> P
-    H --> P([Next loopHub pass: processHubControl])
+    H --> P
+```
 
-    P --> Q{Pairing window expired?}
-    Q -- yes --> Q1[Close window, write V41 = 0]
-    P --> R[For each node slot]
-    R --> S{Save flag?}
-    S -- yes --> S1[Write reading to flash]
-    R --> T{Reset ack matches pending reset?}
-    T -- yes --> T1[Clear that node's pending reset in flash]
-    R --> U{Pair request?}
-    U -- yes --> U1["Send PAIR_RESPONSE with node ID, Serial: Pairing confirmed"]
-    R --> V{Reset check and reset pending for node?}
-    V -- yes --> V1[Send RESET_PAIRING to that node]
-    S1 --> W([Publish on Blynk in loopHub])
+### 3b. `processHubControl()` (every loop pass)
+
+```mermaid
+flowchart TD
+    A([processHubControl]) --> B{Pairing window expired?}
+    B -- yes --> B1[Close window, Serial: Pairing window closed]
+    B -- no --> C
+    B1 --> C{V41 switch on, window closed, Blynk connected?}
+    C -- yes --> C1[Write V41 = 0]
+    C -- no --> D
+    C1 --> D[For each node slot 1-4: snapshot and clear flags]
+    D --> E{Save flag and flash ready?}
+    E -- yes --> E1[Write reading to flash]
+    E -- no --> F
+    E1 --> F{Reset ack matches pending reset?}
+    F -- yes --> F1[Clear that node's pending reset in flash]
+    F -- no --> G
+    F1 --> G{Pair request and window open?}
+    G -- yes --> G1["Send PAIR_RESPONSE with node ID, Serial: Pairing confirmed"]
+    G -- no --> H
+    G1 --> H{Reset check and reset pending for node?}
+    H -- yes --> H1[Send RESET_PAIRING to that node]
+    H -- no --> I
+    H1 --> I{More nodes?}
+    I -- yes --> D
+    I -- no --> J([Return to loopHub])
 ```
 
 ## 4. Blynk inputs handled by the hub
