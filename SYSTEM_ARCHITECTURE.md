@@ -205,7 +205,6 @@ Display 5 round screens with synchronized data
 
 ```cpp
 #define V_HUB_TOKEN    101
-#define V_HUB_STATUS   99
 
 String hubAuthToken = "";
 
@@ -224,7 +223,7 @@ void onBlynkConnected() {
 // Fetch hub data using stored token
 bool fetchHubReadings(HubReadings& readings) {
     if (hubAuthToken.isEmpty()) {
-        Blynk.virtualWrite(V_HUB_STATUS, "ERROR: No hub token");
+        Serial.println("[Orbs] ERROR: No hub token");
         return false;
     }
     
@@ -232,7 +231,7 @@ bool fetchHubReadings(HubReadings& readings) {
     String path = "/external/api/getAll?token=" + hubAuthToken;
     
     if (!http.connect("blynk.cloud", 443)) {
-        Blynk.virtualWrite(V_HUB_STATUS, "OFFLINE");
+        Serial.println("[Orbs] Hub request connection failed");
         return false;
     }
     
@@ -241,11 +240,10 @@ bool fetchHubReadings(HubReadings& readings) {
                "Connection: close\r\n\r\n");
     
     if (parseHubData(http, readings)) {
-        Blynk.virtualWrite(V_HUB_STATUS, "ONLINE");
         return true;
     }
     
-    Blynk.virtualWrite(V_HUB_STATUS, "ERROR");
+    Serial.println("[Orbs] Failed to parse hub data");
     return false;
 }
 ```
