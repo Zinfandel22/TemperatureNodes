@@ -81,7 +81,6 @@ loopHub() {
 
 **Configuration via Virtual Pins**:
 - **V101**: Hub AUTH Token (user-entered hub device token used for External API reads)
-- **V99**: Hub connection status ("ONLINE", "OFFLINE", "ERROR")
 
 **Data Fetching**:
 ```cpp
@@ -94,7 +93,6 @@ BLYNK_WRITE(V101) {
 
 bool fetchHubReadings() {
     if (hubAuthToken.isEmpty()) {
-        Blynk.virtualWrite(V99, "ERROR: No hub token");
         return false;
     }
     
@@ -104,8 +102,6 @@ bool fetchHubReadings() {
     // Receive JSON: { "v0": 72.5, "v1": 71.8, ... }
     // Parse and store values
     // Update all 5 displays with consistent snapshot
-    
-    Blynk.virtualWrite(V99, "ONLINE");
 }
 ```
 
@@ -200,8 +196,6 @@ Stores token in memory: String hubAuthToken
     ↓
 Uses token for all /external/api/getAll requests
     ↓
-Updates V99 "Hub Status" to "ONLINE" / "OFFLINE" / "ERROR"
-    ↓
 Fetches hub data every 10 seconds
     ↓
 Display 5 round screens with synchronized data
@@ -274,7 +268,6 @@ bool fetchHubReadings(HubReadings& readings) {
 
 3. **Verify connection**:
    - Orbs will automatically fetch hub data
-   - V99 "Hub Status" should show "ONLINE"
    - All 5 displays update with hub values
 
 4. **To change hub later**:
@@ -445,7 +438,7 @@ Hub data received and displayed
 
 ## Specifications
 
-### Hub Datastreams (26 hub-published/controlled, plus V99)
+### Hub Datastreams (26 hub-published/controlled)
 - **V0–V3**: Node 1–4 temperatures (°F, double)
 - **V4–V7**: Node 1–4 humidity (%RH, double)
 - **V8–V9**: Hub local temp/humidity (double)
@@ -455,7 +448,6 @@ Hub data received and displayed
 - **V30–V33**: Node 1–4 battery percentage (%, integer)
 - **V40**: Reset pairing (integer, 0–1)
 - **V41**: Start pairing (integer, 0–1)
-- **V99**: Hub connection status (string; written by Orbs, unused by hub firmware)
 - **V100**: Demo mode toggle (integer, 0–1)
 - **Ranges**: V0–V9 min -999 (max 150 °F / 100 %RH), V20–V23 min -999 (max 5 V), V30–V33 min -999 (max 100 %), V40/V41/V100 0–1. The hub publishes `-999` for no data, and `30` °F / `0` % for a failed node sensor.
 
@@ -463,7 +455,6 @@ Hub data received and displayed
 - **V0–V9**: Display data (mirrored from hub—temperatures, humidity, hub local)
 - **V30–V33**: Battery percentages (mirrored from hub)
 - **V10–V14**: Contact times (mirrored from hub)
-- **V99**: Hub connection status (string: "ONLINE", "OFFLINE", "ERROR")
 - **V101**: Hub AUTH Token (string, user-entered, 0–128 characters)
 
 ### Complete Orbs Template Configuration
@@ -473,7 +464,6 @@ Hub data received and displayed
 | V0–V9 | Display values | Double/String | Hub sensor readings | Read (from hub API) |
 | V30–V33 | Battery % | Integer | Node battery levels | Read (from hub API) |
 | V10–V14 | Contact times | String | Last reading times | Read (from hub API) |
-| **V99** | **Hub Status** | **String** | **Connection state** | **Write** (Orbs reports) |
 | **V101** | **Hub AUTH Token** | **String** | **API token for /getAll** | **Read** (User enters) |
 
 ### Update Frequencies

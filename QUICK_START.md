@@ -30,7 +30,6 @@
    - V30–V33: Node 1–4 battery percentage (integer)
    - V40: Reset pairing (integer)
    - V41: Start pairing (integer, 0–1)
-   - V99: Hub connection status (string; written by Orbs, not used by hub firmware)
    - V100: Demo mode toggle (integer, 0–1)
 
    Set the minimum to `-999` on V0–V9 (max 150 for temperatures, 100 for humidity), V20–V23 (max 5) and V30–V33 (max 100): the hub publishes `-999` for "no data" and `30` °F / `0` % when a node's sensor fails. Use min 0, max 1 for V40, V41 and V100.
@@ -123,7 +122,6 @@ If you have [Temperature Orbs](https://github.com/Zinfandel22/TemperatureOrbs) d
    - V0–V9: Display values (double/string) – Mirror hub data
    - V10–V14: Contact times (string) – Mirror hub data
    - V30–V33: Battery percentages (integer) – Mirror hub data
-   - **V99**: Hub connection status (string, 0–64 chars)
    - **V101**: Hub AUTH Token (string, 0–128 chars)
 
 2. Copy the **Orbs template ID** and **template name**
@@ -151,7 +149,6 @@ This optional step applies to Orbs displays, not sensor nodes. The hub's device 
 
 3. Verify connection:
    - Orbs will fetch hub data every 10 seconds
-   - V99 "Hub Status" should show "ONLINE"
    - All 5 displays update with hub values
 
 ### 4. Display Updates
@@ -160,7 +157,6 @@ The Orbs will now:
 - Fetch all hub sensor data via Blynk External API
 - Display temperatures, humidity, battery, and contact times
 - Update synchronized with hub's batched publishes
-- Show "ONLINE" / "OFFLINE" / "ERROR" status
 
 **To switch Orbs to a different hub**:
 - Just update V101 with the new Hub's token
@@ -176,7 +172,6 @@ The Orbs will now:
 | No sensor readings | SHT40 I2C issue | Check D4/D5 wiring and power (3V3) |
 | Battery stuck at -999 | Divider misconfigured | Verify 220 kΩ resistors and A0 connection |
 | Serial spam with V writes | Old firmware | Rebuild and re-upload latest binary |
-| Orbs show "ERROR" in V99 | Hub token not entered | Enter Hub's AUTH token in Orbs V101 |
 | Orbs show "OFFLINE" | Hub token incorrect or hub disconnected | Verify token is correct, check hub connection |
 | Orbs don't update | Hub not publishing data | Check hub serial log for batch messages |
 

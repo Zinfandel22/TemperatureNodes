@@ -43,7 +43,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 **Expected Results**:
 - ✅ Template created successfully
-- ✅ All 27 datastreams present (V0-V3, V4-V7, V8-V9, V10-V14, V20-V23, V30-V33, V40-V41, V99, V100)
+- ✅ All 26 datastreams present (V0-V3, V4-V7, V8-V9, V10-V14, V20-V23, V30-V33, V40-V41, V100)
 - ✅ Min/max ranges per README (numeric datastreams accept -999)
 - ✅ Correct data types: double, integer, string
 - ✅ Template ID and name copied correctly
@@ -385,14 +385,12 @@ This test plan validates all device behaviors, configurations, data flows, and e
    - V0-V9: Display values (double/string)
    - V10-V14: Contact times (string)
    - V30-V33: Battery % (integer)
-   - V99: Hub status (string)
    - V101: Hub token (string)
 3. Copy template ID and name
 
 **Expected Results**:
 - ✅ Template created successfully
-- ✅ All 18 datastreams present
-- ✅ V99 "Hub Status" configured
+- ✅ All 20 datastreams present
 - ✅ V101 "Hub Token" configured as string (0-128 chars)
 - ✅ Template ID/name copied
 
@@ -494,17 +492,15 @@ This test plan validates all device behaviors, configurations, data flows, and e
 2. Should show fetch attempts every ~10 seconds
 3. Check if connection succeeds
 4. Watch for JSON response parsing
-5. Check V99 status
 
 **Expected Results**:
 - ✅ Serial shows: `[Orbs] Fetching hub data...`
 - ✅ HTTPS connection to blynk.cloud succeeds
 - ✅ Serial shows: `[Orbs] Hub request complete (200)` or similar
 - ✅ JSON response received and parsed
-- ✅ V99 updated to "ONLINE"
 - ✅ Display values (V0-V9) updated with hub data
 
-**Pass/Fail**: PASS if External API fetch succeeds and V99 shows "ONLINE"
+**Pass/Fail**: PASS if External API fetch succeeds and the display values update
 
 ---
 
@@ -548,9 +544,8 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Steps**:
 1. Disconnect Wi-Fi (turn off router or move hub out of range)
 2. Watch hub serial for disconnect messages
-3. Watch V99 status on hub
-4. Wait 30 seconds
-5. Restore Wi-Fi
+3. Wait 30 seconds
+4. Restore Wi-Fi
 
 **Expected Results**:
 - ✅ Serial shows: `[Hub] Wi-Fi disconnected`
@@ -573,11 +568,9 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Steps**:
 1. Watch Orbs serial
 2. Try to fetch hub data
-3. Check V99 status
 
 **Expected Results**:
 - ✅ Serial shows: `[Orbs] ERROR: No hub token`
-- ✅ V99 shows: "ERROR: No hub token" or similar
 - ✅ Orbs doesn't crash
 - ✅ Displays show placeholder or old data
 - ✅ Retries periodically
@@ -601,7 +594,6 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Expected Results**:
 - ✅ HTTPS request fails or returns 401/403
 - ✅ Serial shows: `[Orbs] Hub request failed (40x)` or similar
-- ✅ V99 shows: "OFFLINE" or "ERROR"
 - ✅ Orbs doesn't crash
 - ✅ Displays show "data unavailable" or last cached values
 

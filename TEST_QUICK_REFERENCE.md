@@ -82,7 +82,6 @@ PASS: Ready for deployment
 [Orbs] Hub request complete (200)
 [Orbs] Received: V0, V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V30, V31, V32, V33
 [Orbs] Hub data received and displayed
-[Blynk] V99 = ONLINE
 ```
 
 ---
@@ -96,7 +95,6 @@ PASS: Ready for deployment
 | Node won't pair | Pairing window closed | Re-open V41 or D0 button |
 | ESP-NOW not received | Hub not on same Wi-Fi channel | Pairing establishes channel automatically |
 | Hub not publishing to Blynk | Template ID mismatch | Check BLYNK_TEMPLATE_ID in config |
-| Orbs show "ERROR" in V99 | Hub token (V101) missing or wrong | Paste correct hub AUTH token in V101 |
 | Orbs don't update | Hub not publishing data | Check hub serial for batch messages |
 | Battery shows -999 | Voltage divider not wired | Connect two 220kΩ resistors to A0 |
 
@@ -206,7 +204,7 @@ Signed: ________________________   Date: __________
 | **Hub** | Sensor accuracy | Values reasonable for environment (50-85°F, 20-70%RH) |
 | **Nodes** | Pairing success | All 4 nodes pair and report data |
 | **Nodes** | ESP-NOW delivery | Node data reaches hub within 5 seconds |
-| **Orbs** | External API | V99 shows "ONLINE", V0-V9 show hub data |
+| **Orbs** | External API | V0-V9 show hub data |
 | **Orbs** | Synchronization | All Orbs update within 10 seconds of hub publish |
 | **System** | End-to-end latency | Node → Hub (5s) + Hub → Blynk (10s) + Orbs fetch (10s) = ~25s max |
 
