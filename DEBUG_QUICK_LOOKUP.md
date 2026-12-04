@@ -299,10 +299,10 @@
 ```
 
 ✅ **What it means**: 
-- 25+ virtualWrite calls batched together
-- All writes get same server timestamp
-- Orbs see consistent data when fetching
-- One transaction to Blynk cloud
+- Writes made in the same loop pass are grouped
+- Writes in that group share a server timestamp
+- Orbs may fetch older readings from other groups
+- Individual writes are sent over the Blynk connection
 
 📍 **Next**: Data visible in Blynk app
 

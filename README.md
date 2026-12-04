@@ -6,7 +6,7 @@ An environmental monitoring project using Seeed Studio XIAO ESP32-S3 boards and 
 
 ## Batch Data Publishing
 
-The hub publishes all sensor data with **protocol-level batch grouping** via Blynk's `beginGroup()` / `endGroup()` API. This ensures all 18+ datastreams receive a shared server-side timestamp, improving data consistency for downstream consumers (e.g., the companion [Temperature Orbs](https://github.com/Zinfandel22/TemperatureOrbs) display project).
+The hub groups writes made in the same loop pass using Blynk's `beginGroup()` / `endGroup()` API. Those writes share a server-side timestamp; readings from different passes can have different ages, and a cloud fetch does not prove that the hub is currently online.
 
 **Serial log output is significantly cleaner:**
 ```

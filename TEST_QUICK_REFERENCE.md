@@ -8,7 +8,7 @@
 | **HUB-3** | BLE Provisioning | Hub connects to Wi-Fi via Blynk app | Hub cannot connect to cloud |
 | **NODE-4** | Node Pairing | Node discovers hub and exchanges MAC/channel | Nodes cannot communicate with hub |
 | **NODE-5** | ESP-NOW Delivery | Node sends sensor data to hub | Hub receives no node data |
-| **HUB-5** | Batch Publishing | Hub sends all 25+ datastreams with shared timestamp | Data inconsistency, Orbs get stale data |
+| **HUB-5** | Batch Publishing | Hub groups changed datastream writes with shared timestamp | Related hub writes are not grouped |
 | **ORBS-5** | External API Fetch | Orbs retrieves hub data via `/getAll?token=` | Orbs displays are blank |
 | **INT-1** | End-to-End Flow | Node → Hub → Blynk → Orbs complete cycle | Entire system nonfunctional |
 
@@ -78,10 +78,8 @@ PASS: Ready for deployment
 
 ### Orbs Fetch
 ```
-[Orbs] Fetching hub data...
-[Orbs] Hub request complete (200)
-[Orbs] Received: V0, V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V30, V31, V32, V33
-[Orbs] Hub data received and displayed
+Hub token received on V101
+Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 ```
 
 ---
@@ -150,7 +148,7 @@ PASS: Ready for deployment
 
 Test ID:          [e.g., HUB-5]
 Test Name:        [e.g., Batch Publishing Validation]
-Device:           [Hub / Node 1-4 / Orbs 1-5]
+Device:           [Hub / Node 1-4 / Orbs controller]
 Date:             [YYYY-MM-DD]
 Time Started:     [HH:MM]
 Tester Name:      [Name]
@@ -205,8 +203,8 @@ Signed: ________________________   Date: __________
 | **Nodes** | Pairing success | All 4 nodes pair and report data |
 | **Nodes** | ESP-NOW delivery | Node data reaches hub within 5 seconds |
 | **Orbs** | External API | V0-V9 show hub data |
-| **Orbs** | Synchronization | All Orbs update within 10 seconds of hub publish |
-| **System** | End-to-end latency | Node → Hub (5s) + Hub → Blynk (10s) + Orbs fetch (10s) = ~25s max |
+| **Orbs** | Polling | Displays update after a successful poll; the task waits 10 seconds after each cycle |
+| **System** | End-to-end flow | Node data reaches hub, Blynk, and Orbs on the next successful poll |
 
 ---
 
@@ -217,7 +215,7 @@ Signed: ________________________   Date: __________
 | Hub Setup | HUB-1 to HUB-8 | | | |
 | Node Pairing | NODE-1 to NODE-5 | | | |
 | Blynk & Batch | HUB-5, HUB-6 | | | |
-| Orbs Integration | ORBS-1 to ORBS-6 | | | |
+| Orbs Integration | ORBS-1 to ORBS-7 | | | |
 | Error Handling | ERR-1 to ERR-5 | | | |
 | Security | CONFIG-1 to CONFIG-3 | | | |
 | Integration | INT-1 to INT-3 | | | |

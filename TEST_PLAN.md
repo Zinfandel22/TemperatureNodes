@@ -13,7 +13,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Test Environment**:
 - 1 Hub ESP32-S3 with local SHT40 sensor
 - 4 Node ESP32-S3 devices with SHT40 sensors (or simulated)
-- 1–5 Orbs ESP32-S3 displays (optional)
+- 1 Orbs ESP32 controller with five displays (optional)
 - Blynk account with hub and orbs templates
 - 2.4 GHz Wi-Fi network
 - Serial monitor (115200 baud) on each device
@@ -43,7 +43,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 **Expected Results**:
 - ✅ Template created successfully
-- ✅ All 26 datastreams present (V0-V3, V4-V7, V8-V9, V10-V14, V20-V23, V30-V33, V40-V41, V100)
+- ✅ All 27 datastreams present (V0-V3, V4-V7, V8-V9, V10-V15, V20-V23, V30-V33, V40-V41, V100)
 - ✅ Min/max ranges per README (numeric datastreams accept -999)
 - ✅ Correct data types: double, integer, string
 - ✅ Template ID and name copied correctly
@@ -266,7 +266,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 ### HUB-5: Batch Publishing Validation
 
-**Objective**: Verify hub publishes all datastreams with shared timestamp
+**Objective**: Verify hub groups writes made in the same pass
 
 **Prerequisites**:
 - Hub running with ≥1 node reporting data
@@ -276,16 +276,16 @@ This test plan validates all device behaviors, configurations, data flows, and e
 1. Watch hub serial for batch messages
 2. Count datastreams per batch
 3. Check timing of batch messages (one per node report, ~10 minutes per node; hub sensor every 30 minutes)
-4. In Blynk app, check V0-V33 all updated
+4. In Blynk app, check the reporting node's values updated
 
 **Expected Results**:
 - ✅ Serial shows: `[Blynk] Batch: NN datastreams with shared timestamp` when a node reports, not every minute
 - ✅ V10–V14 are written only when their text changes (no batch every 60 s while nothing changes)
 - ✅ Datastream count is about 5 per node report, more after a reconnect or restore
 - ✅ No spam of individual `[Blynk] V...` messages (old behavior)
-- ✅ Blynk app shows all values updated within same second
+- ✅ Writes in a group have a shared timestamp; other readings may be older
 
-**Pass/Fail**: PASS if one batch message per cycle with all datastreams
+**Pass/Fail**: PASS if each nonempty group logs its changed datastreams
 
 ---
 
@@ -345,7 +345,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 ### HUB-8: Node Offline Detection
 
-**Objective**: Verify hub detects when node hasn't reported for 90+ minutes
+**Objective**: Verify hub detects when node hasn't reported for 30 minutes
 
 **Prerequisites**:
 - Hub running
@@ -353,12 +353,12 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 **Steps**:
 1. Establish pairing, then move node out of ESP-NOW range
-2. Wait at least 90 minutes without a node report
+2. Wait at least 30 minutes without a node report, allowing up to a minute for the status check
 3. Watch hub serial for offline detection
 4. Check Blynk app V10 (Node 1 contact time)
 
 **Expected Results**:
-- ✅ After ~90 minutes without report, hub marks node offline
+- ✅ After 30 minutes without a report, the hub marks the node stale
 - ✅ Serial shows: `[Blynk] Event node_offline = Node 1 offline`
 - ✅ Blynk V10 shows: `STALE HH:MM AM/PM` (last contact time)
 - ✅ Event triggered only once per transition
@@ -382,16 +382,18 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Steps**:
 1. Create new template: "Temperature Orbs"
 2. Add datastreams:
-   - V0-V9: Display values (double/string)
+   - V0-V9: Temperatures and humidity (double)
    - V10-V14: Contact times (string)
+   - V15: Orbs firmware version (string)
+   - V20-V23: Battery voltage (double)
    - V30-V33: Battery % (integer)
    - V101: Hub token (string)
 3. Copy template ID and name
 
 **Expected Results**:
 - ✅ Template created successfully
-- ✅ All 20 datastreams present
-- ✅ V101 "Hub Token" configured as string (0-128 chars)
+- ✅ All 25 datastreams present
+- ✅ V101 "Hub Token" configured as string for a 32-character token
 - ✅ Template ID/name copied
 
 **Pass/Fail**: PASS if all pins configured correctly
@@ -462,14 +464,14 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - Hub's AUTH token copied
 
 **Steps**:
-1. In Blynk app, go to Orbs device settings
-2. Find V101 "Hub AUTH Token"
+1. In Blynk app, open the Orbs device dashboard
+2. Find the input configured for V101 "Hub AUTH Token"
 3. Paste Hub's AUTH token
 4. Save/Confirm
 5. Watch Orbs serial for token reception
 
 **Expected Results**:
-- ✅ Blynk app accepts string input (up to 128 chars)
+- ✅ Blynk app accepts the 32-character Hub token
 - ✅ Orbs firmware reads V101
 - ✅ Token configuration succeeds without exposing the token in shared serial logs
 - ✅ Token stored in memory for use
@@ -485,20 +487,19 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Prerequisites**:
 - Orbs provisioned with V101 populated
 - Hub running and publishing data to Blynk
-- Both devices on same Wi-Fi
+- Both devices have internet access; they need not share a Wi-Fi network
 
 **Steps**:
 1. Watch Orbs serial output
-2. Should show fetch attempts every ~10 seconds
-3. Check if connection succeeds
-4. Watch for JSON response parsing
+2. Wait for a poll after Wi-Fi and clock synchronization
+3. Check the first display's Hub status and receipt time
+4. Verify displayed readings and mirrored values
 
 **Expected Results**:
-- ✅ Serial shows: `[Orbs] Fetching hub data...`
 - ✅ HTTPS connection to blynk.cloud succeeds
-- ✅ Serial shows: `[Orbs] Hub request complete (200)` or similar
-- ✅ JSON response received and parsed
+- ✅ First display shows `Hub: Online` and an update time for a complete response
 - ✅ Display values (V0-V9) updated with hub data
+- ✅ Changed valid values are mirrored to the Orbs device
 
 **Pass/Fail**: PASS if External API fetch succeeds and the display values update
 
@@ -506,29 +507,44 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 ### ORBS-6: Display Update Synchronization
 
-**Objective**: Verify all 5 Orbs displays update synchronously
+**Objective**: Verify all five displays show the hub's corresponding values
 
 **Prerequisites**:
-- 1-5 Orbs devices provisioned with hub token
+- One Orbs controller provisioned with the hub token
 - Hub publishing data
-- All Orbs on same Wi-Fi
 
 **Steps**:
-1. Start all Orbs devices
-2. Watch serial on each device
-3. Observe fetch timing
-4. Check if all show same hub data values
-5. Wait 30 seconds for hub to publish new data
-6. Check if all Orbs update within 10 seconds
+1. Start the Orbs controller and observe its five displays
+2. Compare each display with its corresponding hub values
+3. Publish a new hub reading and wait for the next successful poll
+4. Check the updated display and mirrored datastreams
 
 **Expected Results**:
-- ✅ All Orbs fetch data every ~10 seconds
-- ✅ All Orbs show same V0-V9 values (within 1-2 seconds of each other)
-- ✅ All Orbs update when hub publishes new batch
-- ✅ No display lag or desync
-- ✅ Timestamps match (last update time same on all)
+- ✅ The polling task waits 10 seconds after each cycle before the next
+- ✅ Displays show their corresponding hub values after a successful poll
+- ✅ The first display's `Updated` time is the Orbs receipt time, not the measurement time
+- ✅ A partial response is marked incomplete; old values may remain visible
 
-**Pass/Fail**: PASS if all Orbs sync and display consistently
+**Pass/Fail**: PASS if displayed and mirrored values match the usable fetched readings
+
+---
+
+### ORBS-7: Poll-Derived Hub Status
+
+**Objective**: Verify the display's hub status follows polling outcomes, not the hub's actual connection state
+
+**Prerequisites**:
+- Orbs has a valid hub token and has completed a successful poll
+- Orbs' Wi-Fi can be interrupted independently of the hub
+
+**Steps and expected results**:
+1. Confirm the first display shows `Hub: Online`.
+2. Disconnect Orbs' Wi-Fi. After the first failed poll the status remains Online; after the second it shows Stale.
+3. Keep polling unsuccessful until at least 15 minutes after the last success. The next failed poll shows Offline and node displays show Offline with `Age --:--`.
+4. Restore Wi-Fi and confirm a successful poll returns the hub status to Online.
+5. Separately disconnect the hub while Orbs still has internet access. If Blynk returns saved hub values, Orbs can continue to show Online; this is not proof the hub is connected.
+
+**Pass/Fail**: PASS if the displayed transitions match the poll results.
 
 ---
 
@@ -570,10 +586,10 @@ This test plan validates all device behaviors, configurations, data flows, and e
 2. Try to fetch hub data
 
 **Expected Results**:
-- ✅ Serial shows: `[Orbs] ERROR: No hub token`
+- ✅ Display prompts `Set Hub token`; no Hub poll is attempted without a valid token
 - ✅ Orbs doesn't crash
 - ✅ Displays show placeholder or old data
-- ✅ Retries periodically
+- ✅ Polling resumes when a valid token is entered
 
 **Pass/Fail**: PASS if Orbs handles gracefully
 
@@ -587,13 +603,13 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - Orbs provisioned
 
 **Steps**:
-1. Enter fake/wrong token in V101 (e.g., "invalidtoken123")
+1. Enter a syntactically valid but incorrect 32-character token in V101
 2. Wait for fetch attempt
 3. Watch Orbs serial
 
 **Expected Results**:
-- ✅ HTTPS request fails or returns 401/403
-- ✅ Serial shows: `[Orbs] Hub request failed (40x)` or similar
+- ✅ HTTPS request fails or returns a non-200 status
+- ✅ Serial reports the Hub request failure
 - ✅ Orbs doesn't crash
 - ✅ Displays show "data unavailable" or last cached values
 
@@ -726,7 +742,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - Hub provisioned and running
 - 1-4 nodes paired
 - 1 Orbs device provisioned with hub token
-- All on same Wi-Fi
+- Hub and Orbs have internet access
 - Blynk connected
 
 **Steps**:
@@ -734,15 +750,15 @@ This test plan validates all device behaviors, configurations, data flows, and e
 2. Hub receives and publishes batch
 3. Orbs fetches data via External API
 4. Displays update on all 5 screens
-5. Repeat for 2-3 cycles (~1-2 minutes)
+5. Repeat for 2-3 node wake cycles (approximately 10 minutes each)
 
 **Expected Results**:
 - ✅ Node data reaches hub within ~5 seconds
 - ✅ Hub publishes within ~10 seconds
-- ✅ Orbs fetches and displays within 10 seconds
+- ✅ Orbs fetches and displays after the next successful polling cycle
 - ✅ No data loss or corruption
 - ✅ All values match (temp, humidity, battery, contact time)
-- ✅ Timestamps consistent
+- ✅ Orbs receipt time is distinguished from node measurement time
 
 **Pass/Fail**: PASS if complete flow works end-to-end
 
@@ -837,7 +853,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 4. Verify displays update consistently
 
 **Expected Results**:
-- ✅ Fetches every ~10 seconds
+- ✅ Polling cycles have a 10-second wait after each cycle
 - ✅ >95% fetch success rate
 - ✅ Free heap memory stable
 - ✅ No crashes or hangs
@@ -863,10 +879,11 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - [ ] NODE-2: Remote sensor reads correctly
 - [ ] HUB-7: Low battery event detection
 - [ ] ORBS-6: Display synchronization
+- [ ] ORBS-7: Poll-derived hub status
 - [ ] CONFIG-2: Auth token security
 
 ### Nice to Pass (Enhancement):
-- [ ] HUB-8: Offline detection after 90 min
+- [ ] HUB-8: Stale detection after 30 min
 - [ ] HUB-6: Demo mode generates data
 - [ ] PERF-1: 30+ min stable publishing
 - [ ] PERF-2: 30+ min stable fetching

@@ -3,7 +3,8 @@
 ## Prerequisites
 
 1. **Hardware**:
-   - Seeed Studio XIAO ESP32-S3 (one hub + up to four nodes + optional Orbs display)
+   - Seeed Studio XIAO ESP32-S3 (one hub + up to four nodes)
+   - Optional Orbs controller: ESP32 (`esp32doit-devkit-v1` target) with five displays
    - SHT40 temperature/humidity sensors
    - 3.7V LiPo batteries for nodes (optional, can use USB for testing)
    - Resistors and capacitors per [hardware section](README.md#hardware)
@@ -26,6 +27,7 @@
    - V8–V9: Hub local temp/humidity (double)
    - V10–V13: Node 1–4 contact time (string)
    - V14: Hub local sensor contact time (string)
+   - V15: Hub firmware version (string)
    - V20–V23: Node 1–4 battery voltage (double)
    - V30–V33: Node 1–4 battery percentage (integer)
    - V40: Reset pairing (integer)
@@ -118,18 +120,22 @@ If you have [Temperature Orbs](https://github.com/Zinfandel22/TemperatureOrbs) d
 
 ### 1. Create Orbs Blynk Template
 
-1. In Blynk Console, create a new template for **Orbs** with these datastreams:
-   - V0–V9: Display values (double/string) – Mirror hub data
+1. In Blynk Console, configure these datastreams for the **Orbs** device:
+   - V0–V9: Temperatures and humidity (double) – Mirror hub data
    - V10–V14: Contact times (string) – Mirror hub data
+   - V15: Orbs firmware version (string)
+   - V20–V23: Battery voltages (double) – Mirror hub data
    - V30–V33: Battery percentages (integer) – Mirror hub data
-   - **V101**: Hub AUTH Token (string, 0–128 chars)
+   - **V101**: Hub AUTH Token (string, 32 characters)
+
+   Use the same numeric ranges as the hub, including `-999` for unavailable values. V14 and V20–V23 are mirrored but not shown on the displays.
 
 2. Copy the **Orbs template ID** and **template name**
 
 ### 2. Configure Orbs Firmware
 
 1. Update Orbs firmware with its own template ID and name
-2. Build and flash to Orbs ESP32-S3 devices
+2. Build and flash to the Orbs ESP32 controller
 3. Use Blynk app to provision each Orbs device
 
 ### 3. Enter Hub's AUTH Token into Orbs
@@ -143,12 +149,12 @@ This optional step applies to Orbs displays, not sensor nodes. The hub's device 
 
 2. Enter token into each Orbs device:
    - Open Blynk app → Orbs device
-   - Settings (gear icon) → V101 "Hub AUTH Token"
+   - Open the dashboard input configured for V101 "Hub AUTH Token"
    - Paste the Hub's token
    - Save/Confirm
 
 3. Verify connection:
-   - Orbs will fetch hub data every 10 seconds
+   - Orbs waits 10 seconds after each fetch cycle before polling again
    - All 5 displays update with hub values
 
 ### 4. Display Updates
@@ -156,11 +162,12 @@ This optional step applies to Orbs displays, not sensor nodes. The hub's device 
 The Orbs will now:
 - Fetch all hub sensor data via Blynk External API
 - Display temperatures, humidity, battery, and contact times
-- Update synchronized with hub's batched publishes
+- Mirror changed valid readings to the Orbs device's Blynk datastreams
+- Show a poll-derived hub status on the first display; a successful cloud fetch does not prove that the hub is connected
 
 **To switch Orbs to a different hub**:
 - Just update V101 with the new Hub's token
-- No firmware reflash needed—changes immediately
+- No firmware reflash needed—a valid changed token triggers a poll
 
 ## Troubleshooting
 
@@ -172,7 +179,7 @@ The Orbs will now:
 | No sensor readings | SHT40 I2C issue | Check D4/D5 wiring and power (3V3) |
 | Battery stuck at -999 | Divider misconfigured | Verify 220 kΩ resistors and A0 connection |
 | Serial spam with V writes | Old firmware | Rebuild and re-upload latest binary |
-| Orbs show "OFFLINE" | Hub token incorrect or hub disconnected | Verify token is correct, check hub connection |
+| Orbs show "Hub: Offline" | No successful poll, or polling has failed for at least 15 minutes | Verify the token, Wi-Fi, clock synchronization, and Blynk server; check Orbs serial output |
 | Orbs don't update | Hub not publishing data | Check hub serial log for batch messages |
 
 ## Next Steps

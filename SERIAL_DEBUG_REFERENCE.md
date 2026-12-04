@@ -437,15 +437,15 @@ As user provisions hub via BLE, you'll see these in order:
 
 #### Publishing to Blynk (Batch):
 (No explicit serial message for each virtualWrite)
-- The 25+ virtualWrite calls are wrapped in `beginGroup()` / `endGroup()`
-- Results in one batch message on Blynk cloud with shared timestamp
-- Orbs see consistent, synchronized data when fetching via External API
+- Writes made in the same pass are wrapped in `beginGroup()` / `endGroup()`
+- Writes in the group share a server timestamp
+- Orbs may fetch older readings from other groups; a successful fetch does not prove the hub is online
 
 #### Offline Node Detection:
 ```
 [Hub] Node 2 offline after 3 missed reports
 ```
-- **When**: Node hasn't reported for 90 minutes (3 × 30-min sleep cycle)
+- **When**: Node hasn't reported for 30 minutes (3 × 10-min sleep cycle), checked about once per minute
 - **What it means**: Node considered OFFLINE
   - Last contact: `ONLINE 03:30 PM` while recent, or `STALE 03:30 PM` after the timeout
   - Likely causes:

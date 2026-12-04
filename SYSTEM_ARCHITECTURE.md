@@ -10,7 +10,7 @@ You have a **distributed IoT monitoring system** with three components:
 │         (Central Data Repository & API Server)              │
 └─────────────────────────────────────────────────────────────┘
               ↑ publishes          ↓ fetches
-      (25 writes, batched)   (single HTTPS)
+      (grouped writes)       (HTTPS getAll)
               │                     │
     ┌─────────┴───────┐    ┌────────┴──────────┐
     │                 │    │                   │
@@ -20,7 +20,7 @@ You have a **distributed IoT monitoring system** with three components:
 ├──────────────────┤  │  ├─────────────────────┤
 │ • Local SHT40    │  │  │ • 5 Round Displays  │
 │ • 4 Remote Nodes │  │  │ • LVGL UI           │
-│ • Publishes V0-33│  │  │ • Fetches /getAll   │
+│ • Publishes data │  │  │ • Fetches /getAll   │
 │ • ESP-NOW RX     │  │  │ • Displays data     │
 └──────────────────┘  │  └─────────────────────┘
                       │
@@ -75,35 +75,24 @@ loopHub() {
 **Purpose**: Display hub sensor data on beautiful round screens
 
 **Hardware**:
-- Seeed Studio XIAO ESP32S3
+- ESP32 controller (`esp32doit-devkit-v1` PlatformIO target)
 - 5× GC9A01 240×240 round LCD displays
 - SPI shared data/clock, separate chip-select per display
 
 **Configuration via Virtual Pins**:
 - **V101**: Hub AUTH Token (user-entered hub device token used for External API reads)
 
-**Data Fetching**:
-```cpp
-String hubAuthToken = "";  // Read from V101
+**Data Fetching**: A separate task fetches the hub's saved datastreams with
+one certificate-verified HTTPS `/external/api/getAll` request per poll. It
+waits 10 seconds after each polling cycle; a token change or right-button
+click can trigger an earlier poll. Wi-Fi and synchronized time are required.
+The response contains saved values, not source timestamps or proof that the
+hub is currently connected.
 
-BLYNK_WRITE(V101) {
-    hubAuthToken = param.asString();  // User enters Hub's token
-    Serial.println("Hub token updated");
-}
-
-bool fetchHubReadings() {
-    if (hubAuthToken.isEmpty()) {
-        return false;
-    }
-    
-    // Single HTTPS request to Blynk API
-    GET /external/api/getAll?token=HUB_TOKEN
-    
-    // Receive JSON: { "v0": 72.5, "v1": 71.8, ... }
-    // Parse and store values
-    // Update all 5 displays with consistent snapshot
-}
-```
+Orbs updates the displays from usable values and mirrors changed V0–V14,
+V20–V23, and V30–V33 values to its own Blynk device, at most four writes per
+second. Missing or invalid values are not mirrored; failed polls preserve
+previous values. V14 and V20–V23 are mirrored but not displayed.
 
 **Display Mapping**:
 - Orb 1: Hub local sensors (V8, V9)
@@ -120,7 +109,7 @@ bool fetchHubReadings() {
 - Device provisioning and authentication
 - Data storage with timestamps
 
-**Data Storage**: 18+ datastreams per hub device with shared timestamp when published within batch markers
+**Data Storage**: Hub and Orbs are separate Blynk devices; each stores its own datastream values. Grouped hub writes share a timestamp within their group.
 
 ---
 
@@ -136,8 +125,8 @@ bool fetchHubReadings() {
 **With protocol-level batching**:
 - All writes are sent between `beginGroup()` and `endGroup()` markers
 - Blynk server groups them and assigns a single shared timestamp
-- Orbs always fetch a coherent snapshot from one moment in time
-- All displays show consistent, synchronized data
+- This groups the writes in one hub loop pass, not all sensor readings
+- Orbs can receive values from different groups or older saved readings; grouping does not guarantee a fresh or atomic snapshot
 
 ### Implementation Details
 
@@ -148,9 +137,9 @@ void beginGroup() { /* send batch marker "b" */ }
 void endGroup()   { /* send batch marker "e", log count */ }
 
 // src/main.cpp loopHub() – Wrapped publishing:
-loggedBlynk.beginGroup();     // Line ~378
+loggedBlynk.beginGroup();
   // virtualWrite() calls for whatever changed this pass
-loggedBlynk.endGroup();       // Line ~477
+loggedBlynk.endGroup();
 ```
 
 **Serial output improvement**:
@@ -179,74 +168,32 @@ Blynk offers `/external/api/batch/update?token=X&V0=val0&V1=val1&...` to batch w
 
 ### How It Works
 
-Orbs devices use the hub's device auth token to fetch data via Blynk's External API. It is not a read-only credential: possession may permit other operations on the hub's Blynk device. Only enter it on trusted Orbs devices, and keep it out of logs, source code, and shared screenshots. This is separate from sensor node pairing; nodes do not use the token. The token is **entered by the user in the Blynk app** via virtual pin V101:
+The Orbs controller uses the hub's device auth token to fetch data via Blynk's External API. It is not a read-only credential: possession may permit other operations on the hub's Blynk device. Only enter it on trusted Orbs devices, and keep it out of logs, source code, and shared screenshots. This is separate from sensor node pairing; nodes do not use the token. Enter the token in the Orbs device's V101 string datastream using a dashboard input:
 
 ```
 User Setup Flow:
     ↓
 User copies Hub's AUTH token from Blynk Console
     ↓
-Opens Blynk app → Orbs device settings
+Opens the Orbs device dashboard
     ↓
 Enters token in V101 "Hub AUTH Token" field
     ↓
-Orbs firmware reads V101 on startup and periodically
+Orbs syncs V101 on each Blynk connection and accepts updates
     ↓
-Stores token in memory: String hubAuthToken
+Validates the 32-character token and holds it in memory
     ↓
 Uses token for all /external/api/getAll requests
     ↓
-Fetches hub data every 10 seconds
+Fetches hub data, then waits 10 seconds before the next cycle
     ↓
-Display 5 round screens with synchronized data
+Updates five displays and mirrors valid values to the Orbs device
 ```
 
-### Implementation in Orbs Firmware
-
-```cpp
-#define V_HUB_TOKEN    101
-
-String hubAuthToken = "";
-
-// Read Hub token when user enters it in app
-BLYNK_WRITE(V_HUB_TOKEN) {
-    hubAuthToken = param.asString();
-    Serial.println("[Orbs] Hub token updated");
-    Blynk.logEvent("hub_token_configured");
-}
-
-// Request saved token on connection
-void onBlynkConnected() {
-    Blynk.syncVirtual(V_HUB_TOKEN);  // Load saved token from cloud
-}
-
-// Fetch hub data using stored token
-bool fetchHubReadings(HubReadings& readings) {
-    if (hubAuthToken.isEmpty()) {
-        Serial.println("[Orbs] ERROR: No hub token");
-        return false;
-    }
-    
-    HTTPSClient http;
-    String path = "/external/api/getAll?token=" + hubAuthToken;
-    
-    if (!http.connect("blynk.cloud", 443)) {
-        Serial.println("[Orbs] Hub request connection failed");
-        return false;
-    }
-    
-    http.print(String("GET ") + path + " HTTP/1.1\r\n" +
-               "Host: blynk.cloud\r\n" +
-               "Connection: close\r\n\r\n");
-    
-    if (parseHubData(http, readings)) {
-        return true;
-    }
-    
-    Serial.println("[Orbs] Failed to parse hub data");
-    return false;
-}
-```
+The token is saved in Blynk as the Orbs device's V101 value; the Orbs
+application keeps it only in memory and requests it again after connecting.
+It accepts exactly 32 letters, digits, hyphens, or underscores. The default
+API server is `blynk.cloud`; a regional server may be needed for the hub.
 
 ### User Setup Instructions
 
@@ -259,18 +206,17 @@ bool fetchHubReadings(HubReadings& readings) {
 2. **Enter token into Orbs device**:
    - Open Blynk IoT mobile app
    - Navigate to your Temperature Orbs device
-   - Tap **Settings** (gear icon)
-   - Find **V101 "Hub AUTH Token"**
+   - Open the dashboard input configured for **V101 "Hub AUTH Token"**
    - Paste the Hub's token
    - Tap Save/Confirm
 
 3. **Verify connection**:
-   - Orbs will automatically fetch hub data
+   - Orbs will automatically fetch hub data when Wi-Fi and time are ready
    - All 5 displays update with hub values
 
 4. **To change hub later**:
    - Just update V101 with new Hub's token
-   - **No firmware reflash needed** – changes immediately
+   - **No firmware reflash needed** – a valid changed token triggers a poll
 
 ---
 
@@ -289,7 +235,7 @@ Blynk Library Layer
     ↓
 beginGroup()           ← Send batch marker "b"
     ↓
-25+ virtualWrite() calls via WiFi
+virtualWrite() calls for values changed in this pass
     ↓
 endGroup()            ← Send batch marker "e"
     ↓
@@ -304,7 +250,7 @@ Store with shared timestamp
 ### Orbs Fetching Cycle
 
 ```
-Timer fires (every 10 seconds)
+Polling task starts a cycle (10-second wait after previous cycle)
     ↓
 Check WiFi & NTP sync
     ↓
@@ -314,12 +260,12 @@ Blynk Cloud returns JSON
     ↓
 Parse JSON → HubReadings struct
     ↓
-Update all 5 displays
+Update displays and queue changed values for mirroring to Orbs Blynk device
     ↓
-Display updated values + timestamp
+Display receipt time or incomplete-data warning
 ```
 
-**Frequency**: Every 10 seconds
+**Frequency**: 10 seconds after each polling cycle completes, or sooner on a valid token change or right-button click.
 
 ---
 
@@ -347,14 +293,12 @@ Display updated values + timestamp
 ← one batch per node report (clean and clear)
 ```
 
-### Orbs (Unchanged)
+### Orbs (Examples)
 ```
-Hub data check starting...
 Waiting for time synchronization
-Connected to Blynk
-Hub HTTPS request complete (200)
-Received: V0, V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V30, V31, V32, V33
-Hub data received and displayed
+Blynk connected
+Hub token received on V101
+Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 ```
 
 ---
@@ -377,11 +321,9 @@ Hub data received and displayed
 ### Orbs to Blynk
 
 **Data per fetch**:
-- Single HTTPS request: ~1 KB response
-- Frequency: Every 10 seconds
-- Bandwidth: ~100 bytes/second
-
-**Result**: Unchanged (Orbs always did single fetch)
+- One HTTPS request; response size depends on stored values
+- A 10-second wait follows each polling cycle, excluding request time
+- Changed valid values are also mirrored to the Orbs Blynk device
 
 ---
 
@@ -389,24 +331,24 @@ Hub data received and displayed
 
 ### Consistency Improvements
 
-✅ **With batching**:
-- All datastreams receive shared server timestamp
-- Orbs always see coherent snapshot
-- No "partial updates" mixing old/new data
+- Writes within a hub group share a server timestamp.
+- Different groups and sources may have different ages. The External API response does not provide source timestamps, and a successful fetch does not prove that the hub is online.
 
 ### Error Handling
 
-✅ **Unchanged**:
-- Orbs detect missing/incomplete values and show placeholders
-- Hub detects node offline (90+ minutes without report)
+- Orbs report missing or invalid values as incomplete; previous values may remain visible.
+- Hub marks a node stale after 30 minutes without a report.
 - Offline events only sent once per node transition
 - Both log errors to serial
 
 ### Failover
 
-✅ **Same**:
 - Hub: If Blynk connection fails, retries automatically
-- Orbs: If fetch fails, keeps displaying cached values, marks as "stale"
+- Orbs: Failed fetches keep previous values and show `Hub data stale`.
+- The on-screen `Hub: Online/Offline/Stale` indicator tracks poll outcomes, not the hub's actual Blynk connection: it starts Offline, turns Online after a successful poll, turns Stale after two consecutive failures, and turns Offline on a failed poll at least 15 minutes after the last success. A success means at least one usable value was returned, even if the response is incomplete.
+- This indicator is local to the display; it is not published as a Blynk datastream.
+- Before any successful poll, failures remain Offline. Missing Wi-Fi or unsynchronized time counts as a failure; changing the token resets the tracker.
+- On a failed poll node statuses show Unknown, or Offline when the derived hub status is Offline. When the hub status is Offline, node ages show `--:--`.
 - Both: Reconnect when network recovers
 
 ---
@@ -421,14 +363,14 @@ Hub data received and displayed
 
 ### Orbs Side
 - [ ] All 5 displays show data
-- [ ] Updates every ~10 seconds
+- [ ] Updates after successful polling (10-second wait between cycles)
 - [ ] No "Hub data stale" message after initial sync
 - [ ] Battery percentages are 0–100%
-- [ ] Contact times match (within ~1 minute)
+- [ ] Node status and age agree with the hub contact values
 
 ### Integration
 - [ ] Hub publishes, Orbs display same values
-- [ ] No data gaps or inconsistencies
+- [ ] Missing values and failed polls are indicated
 - [ ] Demo mode on Hub shows on Orbs
 - [ ] Node offline detection works
 
@@ -436,12 +378,13 @@ Hub data received and displayed
 
 ## Specifications
 
-### Hub Datastreams (26 hub-published/controlled)
+### Hub Datastreams (27 hub-published/controlled)
 - **V0–V3**: Node 1–4 temperatures (°F, double)
 - **V4–V7**: Node 1–4 humidity (%RH, double)
 - **V8–V9**: Hub local temp/humidity (double)
 - **V10–V13**: Node 1–4 contact status and time (string, `ONLINE HH:MM AM/PM`, `STALE HH:MM AM/PM` after 30 minutes without a report, or `--:--` if unseen)
 - **V14**: Hub local sensor contact time (string)
+- **V15**: Hub firmware version (string)
 - **V20–V23**: Node 1–4 battery voltage (V, double)
 - **V30–V33**: Node 1–4 battery percentage (%, integer)
 - **V40**: Reset pairing (integer, 0–1)
@@ -449,33 +392,36 @@ Hub data received and displayed
 - **V100**: Demo mode toggle (integer, 0–1)
 - **Ranges**: V0–V9 min -999 (max 150 °F / 100 %RH), V20–V23 min -999 (max 5 V), V30–V33 min -999 (max 100 %), V40/V41/V100 0–1. The hub publishes `-999` for no data, and `30` °F / `0` % for a failed node sensor.
 
-### Orbs Datastreams (Configuration & Status)
-- **V0–V9**: Display data (mirrored from hub—temperatures, humidity, hub local)
-- **V30–V33**: Battery percentages (mirrored from hub)
-- **V10–V14**: Contact times (mirrored from hub)
-- **V101**: Hub AUTH Token (string, user-entered, 0–128 characters)
+### Orbs Datastreams
+- **V0–V14, V20–V23, V30–V33**: Mirrored hub readings, using matching types and ranges
+- **V15**: Orbs firmware version (string, written once after boot on connection)
+- **V101**: Hub AUTH Token (string, 32 characters)
 
 ### Complete Orbs Template Configuration
 
 | Virtual Pin | Name | Type | Purpose | Direction |
 |-------------|------|------|---------|-----------|
-| V0–V9 | Display values | Double/String | Hub sensor readings | Read (from hub API) |
-| V30–V33 | Battery % | Integer | Node battery levels | Read (from hub API) |
-| V10–V14 | Contact times | String | Last reading times | Read (from hub API) |
-| **V101** | **Hub AUTH Token** | **String** | **API token for /getAll** | **Read** (User enters) |
+| V0–V9 | Temperatures and humidity | Double | Hub sensor readings | Orbs writes mirrored values |
+| V10–V14 | Contact times | String | Last reading times | Orbs writes mirrored values |
+| V20–V23 | Battery voltage | Double | Node battery voltage | Orbs writes mirrored values |
+| V30–V33 | Battery % | Integer | Node battery levels | Orbs writes mirrored values |
+| V15 | Firmware version | String | Orbs firmware version | Orbs writes |
+| V101 | Hub AUTH Token | String | Hub token for /getAll | User enters; Orbs reads |
+
+Use the hub's numeric datastream ranges, including `-999` for unavailable values. The hub and Orbs each write their own firmware version to their own device's V15.
 
 ### Update Frequencies
 - **Hub publish**: on each node report (~10 minutes per node); hub sensor every 30 minutes; contact status (V10–V14) only on change
-- **Orbs fetch**: 10 seconds
+- **Orbs fetch**: 10-second wait after each cycle; immediate poll on token change or right-button click
 - **Node report**: ~10 minutes (nodes sleep between readings)
 
 ### Hardware Requirements
 - **Hub**: ESP32-S3, Wi-Fi 2.4 GHz, Blynk connection, ESP-NOW RX
-- **Orbs**: ESP32-S3, 5× SPI displays, Wi-Fi 2.4 GHz, TLS/SSL support
+- **Orbs**: ESP32 (`esp32doit-devkit-v1` target), 5× SPI displays, Wi-Fi 2.4 GHz, TLS/SSL support
 
 ### Dependencies
 - **Hub**: BlynkEdgent 0.9.0, Blynk 1.4.0
-- **Orbs**: BlynkEdgent, ArduinoJson, TFT_eSPI, LVGL 8, ESP_SSLClient
+- **Orbs**: BlynkEdgent, ArduinoJson, ArduinoHttpClient, TFT_eSPI, LVGL 8, ESP_SSLClient
 
 ---
 
@@ -504,6 +450,6 @@ The Temperature Nodes & Orbs system is a **well-designed distributed IoT platfor
 
 - **Nodes** efficiently collect and publish data
 - **Hub** aggregates and publishes with protocol-level batching
-- **Orbs** consume and display beautifully with consistent timestamps
+- **Orbs** fetch and display saved readings, with poll-based status and receipt time
 - **Blynk** provides secure cloud backbone
-- **Batching** ensures data consistency and clean observability
+- **Batching** groups related hub writes and improves observability
