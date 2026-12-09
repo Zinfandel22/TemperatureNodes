@@ -44,7 +44,8 @@ This test plan validates all device behaviors, configurations, data flows, and e
 **Expected Results**:
 - ✅ Template created successfully
 - ✅ All 27 datastreams present (V0-V3, V4-V7, V8-V9, V10-V15, V20-V23, V30-V33, V40-V41, V100)
-- ✅ Min/max ranges per README (numeric datastreams accept -999)
+- Verify V15 shows the hub version and each node's last-reported version. An older node must continue reporting sensor readings while its version shows `Unknown`; update the hub before nodes. Restart the hub and confirm saved versions are restored, then check that a changed node version updates V15 and a Blynk reconnect republishes it.
+- ✅ Min/max ranges per README (battery datastreams accept -999; temperature ranges allow negative values)
 - ✅ Correct data types: double, integer, string
 - ✅ Template ID and name copied correctly
 
@@ -188,7 +189,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 ### NODE-3: Node Deep Sleep Cycle
 
-**Objective**: Verify node sleeps for ~30 minutes and wakes correctly
+**Objective**: Verify node sleeps for ~10 minutes and wakes correctly
 
 **Prerequisites**:
 - Node 1 running with serial connected
@@ -198,15 +199,27 @@ This test plan validates all device behaviors, configurations, data flows, and e
 2. After sensor read, look for sleep message
 3. Note timestamp when sleep begins
 4. Wait 30 seconds, check if node is still sleeping (no output)
-5. Force wake by holding D0 for <1 second (if pairing button connected)
+5. Confirm D0 does not wake the sleeping node, then wait for its timer wake
 
 **Expected Results**:
-- ✅ Serial shows: `[Node 1] Entering deep sleep for 30 minutes`
+- ✅ Serial shows: `[Node 1] Sleeping for 10 minutes`
 - ✅ No serial output for ~30 seconds (sleeping)
-- ✅ Waking works if button pressed
+- ✅ The node wakes on its timer; D0 does not wake it
 - ✅ No unexpected resets during sleep
 
 **Pass/Fail**: PASS if node sleeps and wakes as expected
+
+---
+
+### NODE-3A: Node D0 Pairing Reset
+
+With a paired node, ground D0 before a wake or restart and open the hub's
+pairing window. Confirm the node immediately clears the saved pairing and
+starts discovery without waiting for D0 to be released. Remove the D0 ground
+before the next wake, confirm pairing succeeds, and verify a normal battery
+reading on the following wake. Repeat with D0 open and confirm the saved
+pairing remains. Verify the hub still requires a hold over 10 seconds and
+release before 20 seconds to reset Blynk.
 
 ---
 
@@ -259,6 +272,23 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - ✅ Blynk V0 (Node 1 temp), V4 (humidity), V20 (battery) updated
 
 **Pass/Fail**: PASS if data reaches hub and publishes to Blynk
+
+---
+
+### NODE-6: Automatic Channel Recovery
+
+**Prerequisites**:
+- Hub and node use firmware supporting channel recovery and are paired
+- A test network permits changing the hub's 2.4 GHz channel
+
+**Steps and expected results**:
+1. Change the hub's channel without resetting node pairing. Leave the pairing window closed.
+2. Observe three failed node report wakes; on the following wake, the node scans for its saved hub.
+3. Confirm the node saves the new channel, sends a reading, and continues reporting after the next wake.
+4. With the saved hub unavailable, verify a scan does not replace the saved pairing; delivery attempts continue and a later scan can recover.
+5. With a different hub available, verify its response does not change the saved hub. A failed storage write must not be reported as a successful channel change.
+
+**Pass/Fail**: PASS if the original hub is recovered without re-pairing and failures preserve the old pairing.
 
 ---
 
@@ -529,22 +559,22 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 ---
 
-### ORBS-7: Poll-Derived Hub Status
+### ORBS-7: Hub Connection Status
 
-**Objective**: Verify the display's hub status follows polling outcomes, not the hub's actual connection state
+**Objective**: Verify the display's hub status follows Blynk's connection-status responses
 
 **Prerequisites**:
 - Orbs has a valid hub token and has completed a successful poll
-- Orbs' Wi-Fi can be interrupted independently of the hub
+- Hub and Orbs Wi-Fi can be interrupted independently
 
 **Steps and expected results**:
 1. Confirm the first display shows `Hub: Online`.
-2. Disconnect Orbs' Wi-Fi. After the first failed poll the status remains Online; after the second it shows Stale.
-3. Keep polling unsuccessful until at least 15 minutes after the last success. The next failed poll shows Offline and node displays show Offline with `Age --:--`.
-4. Restore Wi-Fi and confirm a successful poll returns the hub status to Online.
-5. Separately disconnect the hub while Orbs still has internet access. If Blynk returns saved hub values, Orbs can continue to show Online; this is not proof the hub is connected.
+2. Disconnect the hub while Orbs retains internet access. Allow time for Blynk to report the hub disconnected.
+3. After the first four consecutive disconnected status responses, the display shows `Hub: Stale`; from the fifth it shows `Hub: Offline`. Known node statuses show Stale with `Age --:--`; unknown nodes remain Unknown. Saved readings may still be displayed.
+4. Restore the hub connection and confirm a connected status response returns the display to `Hub: Online`.
+5. Disconnect Orbs' Wi-Fi and confirm the next polling cycle shows `Hub: Unknown`, not Offline. Restore Wi-Fi and confirm status recovers. A failed status request resets the consecutive disconnected-response count.
 
-**Pass/Fail**: PASS if the displayed transitions match the poll results.
+**Pass/Fail**: PASS if displayed transitions match the connection-status responses.
 
 ---
 
@@ -632,7 +662,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 
 **Expected Results**:
 - ✅ Serial shows: `[Hub] SHT40 read failed`
-- ✅ Blynk V8/V9 show: `-999` (error value)
+- ✅ Blynk V8/V9 show `0` for failed values; a failed node reports `0` for its affected temperature or humidity datastream
 - ✅ Batch still publishes
 - ✅ Other datastreams unaffected
 
@@ -879,7 +909,7 @@ This test plan validates all device behaviors, configurations, data flows, and e
 - [ ] NODE-2: Remote sensor reads correctly
 - [ ] HUB-7: Low battery event detection
 - [ ] ORBS-6: Display synchronization
-- [ ] ORBS-7: Poll-derived hub status
+- [ ] ORBS-7: Hub connection status
 - [ ] CONFIG-2: Auth token security
 
 ### Nice to Pass (Enhancement):

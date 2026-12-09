@@ -27,14 +27,14 @@
    - V8–V9: Hub local temp/humidity (double)
    - V10–V13: Node 1–4 contact time (string)
    - V14: Hub local sensor contact time (string)
-   - V15: Hub firmware version (string)
+   - V15: Hub and node firmware versions (string)
    - V20–V23: Node 1–4 battery voltage (double)
    - V30–V33: Node 1–4 battery percentage (integer)
    - V40: Reset pairing (integer)
    - V41: Start pairing (integer, 0–1)
    - V100: Demo mode toggle (integer, 0–1)
 
-   Set the minimum to `-999` on V0–V9 (max 150 for temperatures, 100 for humidity), V20–V23 (max 5) and V30–V33 (max 100): the hub publishes `-999` for "no data" and `30` °F / `0` % when a node's sensor fails. Use min 0, max 1 for V40, V41 and V100.
+   Set the minimum to `-999` on V0–V3 and V8 to allow negative temperatures (max 150), `0` on V4–V7 and V9 (max 100), `-999` on V20–V23 (max 5) and V30–V33 (max 100). Unavailable or failed temperature and humidity readings publish `0`; unavailable battery values publish `-999`. Use min 0, max 1 for V40, V41 and V100.
 
 3. Copy the **template ID** and **template name** from the console
 
@@ -50,12 +50,16 @@
 # Build the firmware
 pio run -e firmware
 
-# Flash to hub (connected via USB, D3 jumper connected to GND)
+# Flash the hub first (connected via USB, D3 jumper connected to GND)
 pio run -e firmware -t upload
 
 # Flash to each node (D3 jumper open, D1/D2 set for unique node ID)
 pio run -e firmware -t upload
 ```
+
+The updated hub accepts reports from older nodes, but older nodes show `Unknown`
+for their version. Older hub firmware cannot accept the updated node report
+format, so update the hub before flashing nodes.
 
 ### 4. Configure Hub Hardware
 
@@ -84,12 +88,23 @@ Connect the hub via USB and open the serial monitor at **115200 baud**:
 ```
 Expected output:
 [Hub] Starting
+[Hub] Switch config: D3=GND (hub); D1 and D2 unused
+[Hub] D0: short click opens pairing; hold over 10 seconds and release before 20 to reset Blynk
 [Hub] Wi-Fi connecting...
 [Hub] Wi-Fi connected and IP address acquired
 [Hub] Blynk RUNNING
 [Hub] Node 1 report: 72.50 F, 45.20 %RH
 [Blynk] Batch: 25 datastreams with shared timestamp
 ```
+
+At each node boot, serial output shows its node ID, D1/D2 jumper configuration,
+and D0 pairing-reset function. A paired node reports its saved hub channel;
+an unpaired node reports that the channel is not yet known, then prints the
+channel if pairing succeeds. The hub prints its current Wi-Fi channel when it
+connects. The saved node channel must match the hub's current channel. After
+three consecutive failed wake cycles, the next wake scans for the saved hub and
+updates its channel if found. This takes up to 30 seconds, needs current
+firmware on both devices, and does not require opening a pairing window.
 
 ### 7. Set Up Pairing Windows for Nodes
 
@@ -102,13 +117,27 @@ Expected output:
 
 **Pairing takes ~30 seconds per node**; each node wakes periodically to report or receive commands.
 
+To re-pair a node, connect its D0 to GND when it wakes or restarts. It clears
+the saved pairing immediately and scans; no timed hold is needed. D0 does not
+wake the node, so open the hub pairing window when the node is about to wake
+or restart the node while the window is open. Remove the D0 connection after
+the reset and before the next wake. D0 also measures battery voltage, so the
+reading can be incorrect while it is grounded. On the hub, the Blynk reset
+still requires holding D0 for more than 10 seconds and releasing before 20.
+
 ### 8. Verify Data Flow
 
 In the Blynk app dashboard:
 - ✅ All V0–V9 show temperature and humidity values
 - ✅ V10–V13 show `ONLINE` and a recent contact time; V14 shows the hub's local reading time
+- ✅ V15 shows `Hub: 1.0.2 | N1: 1.0.2 | N2: Unknown | N3: Unknown | N4: Unknown` (example)
 - ✅ V20–V23 show battery voltages (3.0–4.2 V)
 - ✅ V30–V33 show battery percentages (0–100%)
+
+V15 shows the last version received from each node, including offline nodes.
+`Unknown` means no version was available, not necessarily that the node is
+offline. The hub restores saved versions after restarting when its last-reading
+storage is available. Update `BLYNK_FIRMWARE_VERSION` for each firmware release.
 
 ### 9. Test Demo Mode (Optional)
 
@@ -128,7 +157,7 @@ If you have [Temperature Orbs](https://github.com/Zinfandel22/TemperatureOrbs) d
    - V30–V33: Battery percentages (integer) – Mirror hub data
    - **V101**: Hub AUTH Token (string, 32 characters)
 
-   Use the same numeric ranges as the hub, including `-999` for unavailable values. V14 and V20–V23 are mirrored but not shown on the displays.
+   Use the same numeric ranges as the hub, including `-999` for unavailable battery values. V14 and V20–V23 are mirrored but not shown on the displays.
 
 2. Copy the **Orbs template ID** and **template name**
 
@@ -154,7 +183,8 @@ This optional step applies to Orbs displays, not sensor nodes. The hub's device 
    - Save/Confirm
 
 3. Verify connection:
-   - Orbs waits 10 seconds after each fetch cycle before polling again
+   - Orbs requests saved hub readings and Blynk's hub connection status, then waits 10 seconds after each polling cycle
+   - The first display shows `Hub: Online` when Blynk reports the hub connected
    - All 5 displays update with hub values
 
 ### 4. Display Updates
@@ -163,7 +193,8 @@ The Orbs will now:
 - Fetch all hub sensor data via Blynk External API
 - Display temperatures, humidity, battery, and contact times
 - Mirror changed valid readings to the Orbs device's Blynk datastreams
-- Show a poll-derived hub status on the first display; a successful cloud fetch does not prove that the hub is connected
+- Show Blynk's hub connection status on the first display: `Online` for a connected response, `Stale` for the first four consecutive disconnected responses, and `Offline` from the fifth. A request error shows `Unknown` and resets the count.
+- Continue displaying saved cloud readings when available; those readings may be old even when the hub is online
 
 **To switch Orbs to a different hub**:
 - Just update V101 with the new Hub's token
@@ -179,7 +210,8 @@ The Orbs will now:
 | No sensor readings | SHT40 I2C issue | Check D4/D5 wiring and power (3V3) |
 | Battery stuck at -999 | Divider misconfigured | Verify 220 kΩ resistors and A0 connection |
 | Serial spam with V writes | Old firmware | Rebuild and re-upload latest binary |
-| Orbs show "Hub: Offline" | No successful poll, or polling has failed for at least 15 minutes | Verify the token, Wi-Fi, clock synchronization, and Blynk server; check Orbs serial output |
+| Orbs show "Hub: Offline" | Blynk reported the hub disconnected in five consecutive status requests | Check hub power, Wi-Fi and Blynk connection; allow time for Blynk to detect changes |
+| Orbs show "Hub: Unknown" | Status unavailable, for example due to invalid token, Wi-Fi, clock or server issue | Check the hub token, Orbs Wi-Fi, clock synchronization and server region; inspect Orbs serial output |
 | Orbs don't update | Hub not publishing data | Check hub serial log for batch messages |
 
 ## Next Steps

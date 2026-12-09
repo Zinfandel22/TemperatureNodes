@@ -24,13 +24,11 @@ flowchart TD
     O --> P[Edgent connects Wi-Fi then Blynk cloud]
     P --> Q[BLYNK_CONNECTED]
     Q --> R[Sync V41 and V100 from cloud]
-    Q --> S{Version sent this boot?}
-    S -- no --> T[Write V15 firmware version once]
-    S -- yes --> U[Skip]
+    Q --> S[Clear V15 publish cache]
+    S --> T[Publish hub and last-reported node versions in loop]
     R --> V[V100 sync = 0: set restoreRealReadings]
     V --> W([Enter loopHub])
     T --> W
-    U --> W
 ```
 
 ## 2. Main loop (`loopHub`)
@@ -54,7 +52,7 @@ flowchart TD
     I --> J{New report, or restore pending with contact?}
     J -- yes --> J1["Write temp, humidity, battery V, battery %; write contact status if new; low_battery event if 2.5-3.4 V"]
     J -- no --> J2{Restore pending, no contact?}
-    J2 -- yes --> J3[Write -999 values]
+    J2 -- yes --> J3["Write 0 for temp/humidity, -999 for battery"]
     J2 -- no --> K
     J1 --> K
     J3 --> K{60 s since last status check, or restore?}
@@ -67,7 +65,7 @@ flowchart TD
     K2 -- yes --> K3[Write V10-V14 and update cache]
     K2 -- no --> L
     K3 --> L{30 min since hub sample?}
-    L -- yes --> L1["Read SHT40, write V8, V9, V14 (failed read = 30 F / 0 %)"]
+    L -- yes --> L1["Read SHT40, write V8, V9, V14 (failed value = 0)"]
     L -- no --> M
     L1 --> M[endGroup - sends only if something was written]
     M --> N[Clear restoreRealReadings]
@@ -83,9 +81,9 @@ The receive callback runs in the Wi-Fi task and only records data in node slots.
 ```mermaid
 flowchart TD
     A([ESP-NOW packet received]) --> B{Packet length}
-    B -- "SensorPacket" --> C{Node ID 1-4?}
+    B -- "Legacy or versioned SensorPacket" --> C{Node ID 1-4?}
     C -- no --> X1([Drop])
-    C -- yes --> D["Store in slot, mark new data, contact time, reset check, save-to-flash flag"]
+    C -- yes --> D["Store reading and version (or Unknown), mark contact and save-to-flash"]
     D --> D1["Serial: Received measurement"]
     B -- "ControlPacket" --> E{Valid magic and source MAC?}
     E -- no --> X1
@@ -99,6 +97,10 @@ flowchart TD
     D1 --> P([Handled in next processHubControl pass])
     G1 --> P
     H --> P
+    B -- "ChannelPacket" --> CR{Valid request for this hub and rate limit allows?}
+    CR -- yes --> CR1[Record channel request and nonce]
+    CR -- no --> X1
+    CR1 --> P
 ```
 
 ### 3b. `processHubControl()` (every loop pass)
@@ -112,7 +114,10 @@ flowchart TD
     C -- yes --> C1[Write V41 = 0]
     C -- no --> D
     C1 --> D[For each node slot 1-4: snapshot and clear flags]
-    D --> E{Save flag and flash ready?}
+    D --> CR2{Channel request pending?}
+    CR2 -- yes --> CR3[Send channel response on current channel]
+    CR2 -- no --> E
+    CR3 --> E{Save flag and flash ready?}
     E -- yes --> E1[Write reading to flash]
     E -- no --> F
     E1 --> F{Reset ack matches pending reset?}
@@ -149,5 +154,5 @@ flowchart LR
 | Contact status check | Every 60 s; written to V10-V14 only on change |
 | Hub local sensor (V8, V9, V14) | Every 30 min |
 | Demo mode publish | Every 30 s while enabled |
-| Firmware version (V15) | Once per boot |
+| Firmware versions (V15) | On connection and when a node version changes |
 | Pairing window | 60 s after V41 or button |

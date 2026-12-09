@@ -8,7 +8,7 @@
 // Blynk Template Configuration - Replace with your actual values
 #define BLYNK_TEMPLATE_ID "TMPL2wFtN5RZT"
 #define BLYNK_TEMPLATE_NAME "TEMP.NODE.HUB.SYS"
-#define BLYNK_FIRMWARE_VERSION "1.0.0"
+#define BLYNK_FIRMWARE_VERSION "1.0.3"
 
 // Optional: Enable debug output
 #define BLYNK_PRINT Serial

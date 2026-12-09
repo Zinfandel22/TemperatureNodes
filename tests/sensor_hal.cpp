@@ -4,6 +4,7 @@
 #include "Arduino.h"
 #include "Wire.h"
 #include "sensor_hal.h"
+#include "hub/SensorValues.h"
 
 TestSerial Serial;
 TestWire Wire;
@@ -38,4 +39,9 @@ int main() {
     sensorTemperature = std::numeric_limits<float>::quiet_NaN();
     reading = readSht40();
     assert(reading.temperatureF == -999.0f && reading.humidityPct == 50.0f);
+    assert(publishedSensorValue(reading.temperatureF) == 0.0f);
+    assert(publishedSensorValue(reading.humidityPct) == 50.0f);
+    assert(publishedSensorValue(-999.0f) == 0.0f);
+    assert(publishedSensorValue(-10.0f) == -10.0f);
+    assert(publishedSensorValue(0.0f) == 0.0f);
 }

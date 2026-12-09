@@ -11,7 +11,7 @@ flowchart TD
     C --> D[Read node ID from D1/D2 jumpers: none = 1]
     D --> E{Open NVS node-pair?}
     E -- no --> SLEEP
-    E -- yes --> F[handleNodePairingReset: D0 hold 10-20 s]
+    E -- yes --> F[Clear saved pairing if D0 is grounded at wake]
     F --> G{Returned OK?}
     G -- no --> SLEEP
     G -- yes --> H[Read battery voltage]
@@ -32,17 +32,20 @@ flowchart TD
     R -- no --> SLEEP
     R -- yes --> S{Paired?}
     S -- no --> DISC[[Pairing discovery - see chart 2]]
-    S -- yes --> T
+    S -- yes --> REC{Three failed report wakes?}
+    REC -- yes --> SCAN["Scan up to 30 s for saved hub; save recovered channel"]
+    REC -- no --> T
+    SCAN --> T
     DISC --> DOK{Hub found and pairing saved?}
     DOK -- no --> SLEEP
     DOK -- yes --> T[Set channel to hub channel]
     T --> U{Channel, send callback and hub peer OK?}
     U -- no --> SLEEP
-    U -- yes --> V["Build SensorPacket: ID, temp, humidity, battery V, battery %, boot count"]
+    U -- yes --> V["Build versioned SensorPacket: ID, temp, humidity, battery V, battery %, boot count, firmware version"]
     V --> W[[Send with retries - see chart 3]]
     W --> X{Delivered?}
-    X -- yes --> X1["Serial: Measurement acknowledged at radio level"]
-    X -- no --> X2[Serial: delivery failed]
+    X -- yes --> X1["Clear failure count; Serial: Measurement acknowledged at radio level"]
+    X -- no --> X2[Increment failure count; Serial: delivery failed]
     X1 --> Y
     X2 --> Y[Listen for reset request for RESET_RESPONSE_TIME]
     Y --> Z{RESET_PAIRING received from paired hub?}
@@ -112,6 +115,7 @@ flowchart TD
 | --- | --- |
 | Sleep between reports | 10 minutes |
 | Pairing discovery (unpaired only) | Up to 30 s, scanning channels |
+| Channel recovery (paired, after 3 failed wake cycles) | Up to 30 s; scans for saved hub on the next wake |
 | Send attempts | 1 + retries, 50 ms callback wait each |
 | Wait for a hub reset request | `RESET_RESPONSE_TIME` after sending |
-| D0 pairing reset (paired node, at boot) | Hold 10-20 s, then release |
+| D0 pairing reset (paired node, at wake) | Ground at wake; release before next wake |

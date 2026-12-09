@@ -15,6 +15,11 @@
 #include "hub/LastContactTime.h"
 #include "hub/DemoMode.h"
 #include "hub/LoggedBlynk.h"
+#include "hub/FirmwareVersions.h"
+#include "hub/SensorValues.h"
+
+static_assert(sizeof(BLYNK_FIRMWARE_VERSION) <= FIRMWARE_VERSION_SIZE, "Firmware version too long");
+static_assert(FIRMWARE_VERSIONS_TEXT_SIZE + 6 <= BLYNK_MAX_SENDBYTES, "V15 exceeds Blynk send buffer");
 
 constexpr uint8_t ROLE_PIN = D3;
 bool isHub = false;
@@ -22,9 +27,11 @@ bool isHub = false;
 constexpr uint32_t HUB_LOCAL_INTERVAL = 30UL * 60UL * 1000UL;
 constexpr uint32_t HUB_PAIRING_WINDOW = 60UL * 1000UL;
 constexpr uint32_t CONTACT_STATUS_INTERVAL = 60UL * 1000UL;
+constexpr uint32_t CHANNEL_RESPONSE_INTERVAL = 250;
 constexpr char PACIFIC_TIME_ZONE[] = "PST8PDT,M3.2.0,M11.1.0";
 constexpr uint8_t RESET_ALL_NODES = (1U << MAX_REMOTE_NODES) - 1;
 const uint8_t BROADCAST_MAC[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+uint8_t hubStationMac[6] = {};
 
 struct NodeSlot {
     bool hasNewData;
@@ -34,6 +41,7 @@ struct NodeSlot {
     int64_t lastContactUs;
     time_t lastContactTime;
     SensorPacket packet;
+    char firmwareVersion[FIRMWARE_VERSION_SIZE];
     bool resetCheck;
     uint8_t sourceMac[6];
     bool pairRequest;
@@ -41,6 +49,11 @@ struct NodeSlot {
     uint8_t pairingMac[6];
     bool resetAck;
     uint32_t resetAckNonce;
+    bool channelRequest;
+    bool channelResponseSent;
+    uint32_t channelRequestNonce;
+    uint32_t lastChannelResponseMs;
+    uint8_t channelNodeMac[6];
 };
 
 struct HubResetState {
@@ -49,11 +62,19 @@ struct HubResetState {
 };
 
 constexpr uint32_t STORED_READING_MAGIC = 0x4E524431;
+constexpr uint32_t STORED_READING_VERSION_MAGIC = 0x4E524432;
 
 struct StoredReading {
     uint32_t magic;
     SensorPacket packet;
     int64_t contactTime;
+};
+
+struct StoredVersionedReading {
+    uint32_t magic;
+    SensorPacket packet;
+    int64_t contactTime;
+    char firmwareVersion[FIRMWARE_VERSION_SIZE];
 };
 
 NodeSlot nodeSlots[MAX_REMOTE_NODES] = {};
@@ -79,7 +100,7 @@ DemoMode demoMode;
 bool requestedDemoMode = false;
 bool demoModeRequestPending = false;
 bool restoreRealReadings = false;
-bool firmwareVersionSent = false;
+String lastSentFirmwareVersions;
 LoggedBlynk<decltype(Blynk), decltype(Serial)> loggedBlynk(Blynk, Serial);
 
 long demoRandom(long minValue, long maxValue) {
@@ -98,17 +119,6 @@ String formatLastContact(time_t contactTime) {
     return String(result);
 }
 
-constexpr float SENSOR_FAILED_TEMPERATURE_F = 30.0f;
-constexpr float SENSOR_FAILED_HUMIDITY_PCT = 0.0f;
-
-float publishedTemperature(float temperatureF) {
-    return temperatureF <= -999.0f ? SENSOR_FAILED_TEMPERATURE_F : temperatureF;
-}
-
-float publishedHumidity(float humidityPct) {
-    return humidityPct <= -999.0f ? SENSOR_FAILED_HUMIDITY_PCT : humidityPct;
-}
-
 String formatNodeContact(bool stale, time_t contactTime) {
     char result[16];
     String time = formatLastContact(contactTime);
@@ -118,10 +128,14 @@ String formatNodeContact(bool stale, time_t contactTime) {
 
 void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingData, int len) {
     if (!recv_info || !recv_info->src_addr || !incomingData) return;
-    if (len == sizeof(SensorPacket)) {
+    if (len == sizeof(SensorPacket) || len == sizeof(VersionedSensorPacket)) {
         SensorPacket tempPacket;
-        memcpy(&tempPacket, incomingData, sizeof(tempPacket));
+        char version[FIRMWARE_VERSION_SIZE] = {};
+        decodeSensorPacket(incomingData, len, tempPacket, version);
         if (tempPacket.nodeId < 1 || tempPacket.nodeId > MAX_REMOTE_NODES) return;
+        if (len == sizeof(VersionedSensorPacket) && !version[0]) {
+            Serial.printf("[Hub] Invalid firmware version from node %u\n", tempPacket.nodeId);
+        }
         uint8_t idx = tempPacket.nodeId - 1;
         int64_t contactUs = esp_timer_get_time();
         time_t contactTime = time(nullptr);
@@ -131,6 +145,7 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
         Serial.flush();
         portENTER_CRITICAL(&nodeSlotsMux);
         nodeSlots[idx].packet = tempPacket;
+        memcpy(nodeSlots[idx].firmwareVersion, version, sizeof(version));
         nodeSlots[idx].hasNewData = true;
         nodeSlots[idx].saveReading = true;
         nodeSlots[idx].hasContact = true;
@@ -138,6 +153,20 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
         nodeSlots[idx].lastContactTime = contactTime;
         nodeSlots[idx].resetCheck = true;
         memcpy(nodeSlots[idx].sourceMac, recv_info->src_addr, 6);
+        portEXIT_CRITICAL(&nodeSlotsMux);
+    } else if (len == sizeof(ChannelPacket)) {
+        ChannelPacket request;
+        memcpy(&request, incomingData, sizeof(request));
+        if (!channelRequestMatches(request, recv_info->src_addr, hubStationMac)) return;
+        uint8_t idx = request.control.nodeId - 1;
+        uint32_t now = millis();
+        portENTER_CRITICAL(&nodeSlotsMux);
+        if (!nodeSlots[idx].channelResponseSent ||
+            uint32_t(now - nodeSlots[idx].lastChannelResponseMs) >= CHANNEL_RESPONSE_INTERVAL) {
+            nodeSlots[idx].channelRequest = true;
+            nodeSlots[idx].channelRequestNonce = request.control.nonce;
+            memcpy(nodeSlots[idx].channelNodeMac, request.control.nodeMac, 6);
+        }
         portEXIT_CRITICAL(&nodeSlotsMux);
     } else if (len == sizeof(ControlPacket)) {
         ControlPacket control;
@@ -158,8 +187,7 @@ void onHubDataRecv(const esp_now_recv_info *recv_info, const uint8_t *incomingDa
         }
         portEXIT_CRITICAL(&nodeSlotsMux);
     } else {
-        Serial.printf("[Hub] Ignored ESP-NOW packet with unexpected length %d (expected %u); reflash all nodes with the same firmware as the hub\n",
-                      len, static_cast<unsigned>(sizeof(SensorPacket)));
+        Serial.printf("[Hub] Ignored ESP-NOW packet with unexpected length %d\n", len);
     }
 }
 
@@ -232,11 +260,7 @@ BLYNK_CONNECTED() {
     Serial.println("[Blynk] Requesting V41 and V100 sync");
     Blynk.syncVirtual(V41);
     Blynk.syncVirtual(V100);
-    if (!firmwareVersionSent) {
-        Blynk.virtualWrite(V15, BLYNK_FIRMWARE_VERSION);
-        firmwareVersionSent = true;
-        Serial.printf("[Blynk] Firmware version %s sent to V15\n", BLYNK_FIRMWARE_VERSION);
-    }
+    lastSentFirmwareVersions = "";
 }
 
 BLYNK_WRITE(V100) {
@@ -262,9 +286,17 @@ void processHubControl() {
 
     for (uint8_t i = 0; i < MAX_REMOTE_NODES; i++) {
         NodeSlot snapshot = {};
+        uint32_t responseMs = millis();
         portENTER_CRITICAL(&nodeSlotsMux);
         snapshot.resetAck = nodeSlots[i].resetAck;
         snapshot.resetAckNonce = nodeSlots[i].resetAckNonce;
+        snapshot.channelRequest = nodeSlots[i].channelRequest;
+        snapshot.channelRequestNonce = nodeSlots[i].channelRequestNonce;
+        memcpy(snapshot.channelNodeMac, nodeSlots[i].channelNodeMac, 6);
+        if (snapshot.channelRequest) {
+            nodeSlots[i].channelResponseSent = true;
+            nodeSlots[i].lastChannelResponseMs = responseMs;
+        }
         snapshot.resetCheck = nodeSlots[i].resetCheck;
         snapshot.pairRequest = nodeSlots[i].pairRequest && hubPairingOpen;
         snapshot.pairNonce = nodeSlots[i].pairNonce;
@@ -272,17 +304,30 @@ void processHubControl() {
         memcpy(snapshot.pairingMac, nodeSlots[i].pairingMac, 6);
         snapshot.saveReading = nodeSlots[i].saveReading;
         snapshot.packet = nodeSlots[i].packet;
+        memcpy(snapshot.firmwareVersion, nodeSlots[i].firmwareVersion, sizeof(snapshot.firmwareVersion));
         snapshot.lastContactTime = nodeSlots[i].lastContactTime;
         nodeSlots[i].saveReading = false;
         nodeSlots[i].resetAck = false;
         nodeSlots[i].resetCheck = false;
         nodeSlots[i].pairRequest = false;
+        nodeSlots[i].channelRequest = false;
         portEXIT_CRITICAL(&nodeSlotsMux);
 
         uint8_t nodeId = i + 1;
+        if (snapshot.channelRequest) {
+            ChannelPacket response = {{CONTROL_MAGIC, snapshot.channelRequestNonce,
+                                       CHANNEL_RESPONSE, nodeId, {}}, {}, {}};
+            memcpy(response.control.nodeMac, snapshot.channelNodeMac, 6);
+            memcpy(response.hubMac, hubStationMac, 6);
+            esp_err_t result = esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&response), sizeof(response));
+            if (result != ESP_OK) {
+                Serial.printf("[Hub] Channel response for node %u failed: %s\n", nodeId, esp_err_to_name(result));
+            }
+        }
         if (snapshot.saveReading && hubReadingStoreReady) {
-            StoredReading stored = {STORED_READING_MAGIC, snapshot.packet,
-                                    static_cast<int64_t>(snapshot.lastContactTime)};
+            StoredVersionedReading stored = {STORED_READING_VERSION_MAGIC, snapshot.packet,
+                                             static_cast<int64_t>(snapshot.lastContactTime), {}};
+            memcpy(stored.firmwareVersion, snapshot.firmwareVersion, sizeof(stored.firmwareVersion));
             char key[4];
             snprintf(key, sizeof(key), "n%u", nodeId);
             if (hubReadingStore.putBytes(key, &stored, sizeof(stored)) != sizeof(stored)) {
@@ -345,7 +390,8 @@ void onHubWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
         esp_err_t result = esp_now_init();
         if (result == ESP_OK) {
             espNowInitialized = true;
-            result = esp_now_register_recv_cb(onHubDataRecv);
+            result = esp_wifi_get_mac(WIFI_IF_STA, hubStationMac);
+            if (result == ESP_OK) result = esp_now_register_recv_cb(onHubDataRecv);
         }
         if (result == ESP_OK) {
             esp_now_peer_info_t peer = {};
@@ -411,14 +457,29 @@ void setupHub() {
     for (uint8_t i = 0; hubReadingStoreReady && i < MAX_REMOTE_NODES; i++) {
         char key[4];
         snprintf(key, sizeof(key), "n%u", i + 1);
-        StoredReading stored;
-        if (hubReadingStore.getBytesLength(key) != sizeof(stored) ||
-            hubReadingStore.getBytes(key, &stored, sizeof(stored)) != sizeof(stored) ||
-            stored.magic != STORED_READING_MAGIC || stored.packet.nodeId != i + 1 ||
-            stored.packet.batteryPct > 100) {
+        StoredVersionedReading stored = {};
+        size_t storedLength = hubReadingStore.getBytesLength(key);
+        if (storedLength == sizeof(StoredReading)) {
+            StoredReading legacy = {};
+            if (hubReadingStore.getBytes(key, &legacy, sizeof(legacy)) != sizeof(legacy) ||
+                legacy.magic != STORED_READING_MAGIC) continue;
+            stored.packet = legacy.packet;
+            stored.contactTime = legacy.contactTime;
+        } else if (storedLength == sizeof(stored)) {
+            if (hubReadingStore.getBytes(key, &stored, sizeof(stored)) != sizeof(stored) ||
+                stored.magic != STORED_READING_VERSION_MAGIC) continue;
+            if (stored.firmwareVersion[0] && !validFirmwareVersion(stored.firmwareVersion)) {
+                Serial.printf("[Hub] Invalid saved firmware version for node %u\n", i + 1);
+                stored.firmwareVersion[0] = '\0';
+            }
+        } else {
+            continue;
+        }
+        if (stored.packet.nodeId != i + 1 || stored.packet.batteryPct > 100) {
             continue;
         }
         nodeSlots[i].packet = stored.packet;
+        memcpy(nodeSlots[i].firmwareVersion, stored.firmwareVersion, sizeof(stored.firmwareVersion));
         nodeSlots[i].hasContact = true;
         nodeSlots[i].lastContactTime = static_cast<time_t>(stored.contactTime);
         nodeSlots[i].lastContactUs = esp_timer_get_time() - NODE_OFFLINE_US;
@@ -473,6 +534,22 @@ void loopHub() {
         return;
     }
 
+    char versions[MAX_REMOTE_NODES][FIRMWARE_VERSION_SIZE];
+    portENTER_CRITICAL(&nodeSlotsMux);
+    for (uint8_t i = 0; i < MAX_REMOTE_NODES; ++i) {
+        memcpy(versions[i], nodeSlots[i].firmwareVersion, sizeof(versions[i]));
+    }
+    portEXIT_CRITICAL(&nodeSlotsMux);
+    char versionText[FIRMWARE_VERSIONS_TEXT_SIZE];
+    if (!validFirmwareVersion(BLYNK_FIRMWARE_VERSION) ||
+        !formatFirmwareVersions(BLYNK_FIRMWARE_VERSION, versions, versionText, sizeof(versionText))) {
+        Serial.println("[Hub] Cannot format firmware versions for V15");
+    } else if (lastSentFirmwareVersions != versionText) {
+        Blynk.virtualWrite(V15, versionText);
+        lastSentFirmwareVersions = versionText;
+        Serial.printf("[Blynk] Firmware versions sent to V15: %s\n", versionText);
+    }
+
     if (demoModeRequestPending) {
         for (String &s : lastSentContactStatus) s = "";
         demoModeRequestPending = false;
@@ -511,8 +588,8 @@ void loopHub() {
             Serial.printf("[Hub] Node %u report:             %.2f F, %.2f %%RH, %.2f V, %u%%\n",
                                       static_cast<unsigned>(pkt.nodeId), pkt.temperatureF, pkt.humidityPct,
                                       pkt.batteryVolts, static_cast<unsigned>(pkt.batteryPct));
-            loggedBlynk.virtualWrite(i,      publishedTemperature(pkt.temperatureF));
-            loggedBlynk.virtualWrite(i + 4,  publishedHumidity(pkt.humidityPct));
+            loggedBlynk.virtualWrite(i,      publishedSensorValue(pkt.temperatureF));
+            loggedBlynk.virtualWrite(i + 4,  publishedSensorValue(pkt.humidityPct));
             if (hasNewData) {
                 String status = formatNodeContact(
                     nodeContactIsStale(esp_timer_get_time(), contactUs), contactTime);
@@ -526,8 +603,8 @@ void loopHub() {
                 loggedBlynk.logEvent("low_battery", String("Node ") + pkt.nodeId + " low: " + String(pkt.batteryVolts, 2) + "V");
             }
         } else if (restoreRealReadings) {
-            loggedBlynk.virtualWrite(i, -999);
-            loggedBlynk.virtualWrite(i + 4, -999);
+            loggedBlynk.virtualWrite(i, UNAVAILABLE_SENSOR_VALUE);
+            loggedBlynk.virtualWrite(i + 4, UNAVAILABLE_SENSOR_VALUE);
             loggedBlynk.virtualWrite(i + 20, -999);
             loggedBlynk.virtualWrite(i + 30, -999);
         }
@@ -590,14 +667,14 @@ void loopHub() {
                       lastLocalReading.temperatureF, lastLocalReading.humidityPct);
         lastLocalContactTime = time(nullptr);
         if (!demoMode.enabled()) {
-            loggedBlynk.virtualWrite(V8,  publishedTemperature(lastLocalReading.temperatureF));
-            loggedBlynk.virtualWrite(V9,  publishedHumidity(lastLocalReading.humidityPct));
+            loggedBlynk.virtualWrite(V8,  publishedSensorValue(lastLocalReading.temperatureF));
+            loggedBlynk.virtualWrite(V9,  publishedSensorValue(lastLocalReading.humidityPct));
             loggedBlynk.virtualWrite(V14, formatLastContact(lastLocalContactTime));
             lastSentContactStatus[MAX_REMOTE_NODES] = formatLastContact(lastLocalContactTime);
         }
     } else if (!demoMode.enabled() && restoreRealReadings) {
-        loggedBlynk.virtualWrite(V8, hasLocalReading ? publishedTemperature(lastLocalReading.temperatureF) : -999.0f);
-        loggedBlynk.virtualWrite(V9, hasLocalReading ? publishedHumidity(lastLocalReading.humidityPct) : -999.0f);
+        loggedBlynk.virtualWrite(V8, hasLocalReading ? publishedSensorValue(lastLocalReading.temperatureF) : UNAVAILABLE_SENSOR_VALUE);
+        loggedBlynk.virtualWrite(V9, hasLocalReading ? publishedSensorValue(lastLocalReading.humidityPct) : UNAVAILABLE_SENSOR_VALUE);
     }
 
     loggedBlynk.endGroup();
@@ -620,6 +697,7 @@ struct StoredHub {
 };
 
 RTC_DATA_ATTR uint32_t rtcBootCount = 0;
+RTC_DATA_ATTR uint8_t consecutiveDeliveryFailures = 0;
 bool deliveryCallbackFired = false;
 bool deliverySuccess = false;
 portMUX_TYPE deliveryMux = portMUX_INITIALIZER_UNLOCKED;
@@ -632,9 +710,27 @@ bool nodePaired = false;
 bool nodePairFound = false;
 bool nodeResetReceived = false;
 uint32_t nodeResetNonce = 0;
+bool nodeRecoveryActive = false;
+bool nodeRecoveryFound = false;
+uint8_t nodeRecoveredChannel = 0;
 
 void onNodeDataRecv(const esp_now_recv_info *info, const uint8_t *data, int len) {
-    if (!info || !info->src_addr || !info->rx_ctrl || !data || len != sizeof(ControlPacket)) return;
+    if (!info || !info->src_addr || !info->rx_ctrl || !data) return;
+    if (len == sizeof(ChannelPacket)) {
+        ChannelPacket response;
+        memcpy(&response, data, sizeof(response));
+        portENTER_CRITICAL(&nodeControlMux);
+        if (nodePaired && nodeRecoveryActive && !nodeRecoveryFound &&
+            channelResponseMatches(response, nodeIdForControl, nodeLocalMac,
+                                   info->src_addr, nodeHub.mac, nodePairNonce) &&
+            info->rx_ctrl->channel >= 1 && info->rx_ctrl->channel <= 14) {
+            nodeRecoveredChannel = info->rx_ctrl->channel;
+            nodeRecoveryFound = true;
+        }
+        portEXIT_CRITICAL(&nodeControlMux);
+        return;
+    }
+    if (len != sizeof(ControlPacket)) return;
     ControlPacket control;
     memcpy(&control, data, sizeof(control));
 
@@ -700,7 +796,7 @@ bool setNodeChannel(uint8_t channel) {
     return true;
 }
 
-bool discoverHub(uint8_t nodeId) {
+bool discoverHub(uint8_t nodeId, bool recovery = false) {
     wifi_country_t country = {};
     esp_err_t result = esp_wifi_get_country(&country);
     if (result != ESP_OK || country.nchan == 0) {
@@ -712,6 +808,9 @@ bool discoverHub(uint8_t nodeId) {
 
     ControlPacket request = {CONTROL_MAGIC, nodePairNonce, PAIR_REQUEST, nodeId, {}};
     memcpy(request.nodeMac, nodeLocalMac, 6);
+    ChannelPacket channelRequest = {{CONTROL_MAGIC, nodePairNonce, CHANNEL_REQUEST, nodeId, {}}, {}, {}};
+    memcpy(channelRequest.control.nodeMac, nodeLocalMac, 6);
+    memcpy(channelRequest.hubMac, nodeHub.mac, 6);
     uint32_t started = millis();
     while (millis() - started < PAIR_DISCOVERY_TIME) {
         for (uint8_t offset = 0; offset < country.nchan && millis() - started < PAIR_DISCOVERY_TIME; offset++) {
@@ -721,14 +820,16 @@ bool discoverHub(uint8_t nodeId) {
             Serial.flush();
             uint32_t channelStarted = millis();
             do {
-                result = esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&request), sizeof(request));
+                result = recovery
+                    ? esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&channelRequest), sizeof(channelRequest))
+                    : esp_now_send(BROADCAST_MAC, reinterpret_cast<const uint8_t *>(&request), sizeof(request));
                 if (result != ESP_OK) {
                     Serial.printf("[Node] Discovery send failed: %s\n", esp_err_to_name(result));
                 }
                 for (uint8_t i = 0; i < 15; i++) {
                     delay(10);
                     portENTER_CRITICAL(&nodeControlMux);
-                    bool found = nodePairFound;
+                    bool found = recovery ? nodeRecoveryFound : nodePairFound;
                     portEXIT_CRITICAL(&nodeControlMux);
                     if (found) {
                         Serial.printf("[Node] Hub found on channel %u!\n", channel);
@@ -777,6 +878,11 @@ void setupNode() {
 
     uint8_t nodeId = readHardwareNodeId();
     Serial.printf("[Node %u] Starting\n", nodeId);
+    Serial.printf("[Node %u] Switch config: D3=open (node), D1=%s, D2=%s\n",
+                  static_cast<unsigned>(nodeId),
+                  ((nodeId - 1) & 1) ? "GND" : "open",
+                  ((nodeId - 1) & 2) ? "GND" : "open");
+    Serial.println("[Node] D0: grounded at wake clears pairing and starts discovery");
     Serial.flush();
     Preferences preferences;
     if (!preferences.begin("node-pair", false)) {
@@ -812,6 +918,9 @@ void setupNode() {
         nodePaired = true;
         Serial.printf("[Node %u] Using saved hub on channel %u\n",
                       static_cast<unsigned>(nodeId), static_cast<unsigned>(nodeHub.channel));
+    } else {
+        Serial.printf("[Node %u] Unpaired; hub channel not yet known\n",
+                      static_cast<unsigned>(nodeId));
     }
 
     if (!WiFi.mode(WIFI_STA)) {
@@ -829,15 +938,16 @@ void setupNode() {
     }
 
     nodeIdForControl = nodeId;
+    esp_now_peer_info_t broadcastPeer = {};
+    memcpy(broadcastPeer.peer_addr, BROADCAST_MAC, 6);
+    broadcastPeer.ifidx = WIFI_IF_STA;
+    result = esp_now_add_peer(&broadcastPeer);
+    if (result != ESP_OK) {
+        Serial.printf("[Node] Cannot add discovery peer: %s\n", esp_err_to_name(result));
+        enterNodeDeepSleep(nodeId);
+    }
     if (!nodePaired) {
-        esp_now_peer_info_t broadcastPeer = {};
-        memcpy(broadcastPeer.peer_addr, BROADCAST_MAC, 6);
-        broadcastPeer.ifidx = WIFI_IF_STA;
-        result = esp_now_add_peer(&broadcastPeer);
-        if (result != ESP_OK) {
-            Serial.printf("[Node] Cannot add discovery peer: %s\n", esp_err_to_name(result));
-            enterNodeDeepSleep(nodeId);
-        }
+        consecutiveDeliveryFailures = 0;
         nodePairNonce = esp_random();
         Serial.println("[Node] Searching for a hub (up to 30 seconds)");
         Serial.flush();
@@ -851,6 +961,32 @@ void setupNode() {
         portEXIT_CRITICAL(&nodeControlMux);
         Serial.printf("[Node %u] Paired with hub on channel %u\n",
                       static_cast<unsigned>(nodeId), static_cast<unsigned>(nodeHub.channel));
+    } else if (consecutiveDeliveryFailures >= CHANNEL_RECOVERY_FAILURES) {
+        consecutiveDeliveryFailures = 0;
+        nodePairNonce = esp_random();
+        portENTER_CRITICAL(&nodeControlMux);
+        nodeRecoveryActive = true;
+        nodeRecoveryFound = false;
+        portEXIT_CRITICAL(&nodeControlMux);
+        Serial.println("[Node] Repeated delivery failures; scanning for saved hub");
+        bool found = discoverHub(nodeId, true);
+        portENTER_CRITICAL(&nodeControlMux);
+        nodeRecoveryActive = false;
+        uint8_t recoveredChannel = nodeRecoveredChannel;
+        portEXIT_CRITICAL(&nodeControlMux);
+        if (found && recoveredChannel != nodeHub.channel) {
+            StoredHub updated = nodeHub;
+            updated.channel = recoveredChannel;
+            if (preferences.putBytes("hub", &updated, sizeof(updated)) != sizeof(updated)) {
+                Serial.println("[Node] Failed to save recovered hub channel; keeping old channel");
+            } else {
+                portENTER_CRITICAL(&nodeControlMux);
+                nodeHub = updated;
+                portEXIT_CRITICAL(&nodeControlMux);
+                Serial.printf("[Node %u] Saved hub moved to channel %u\n",
+                              static_cast<unsigned>(nodeId), static_cast<unsigned>(nodeHub.channel));
+            }
+        }
     }
 
     if (!setNodeChannel(nodeHub.channel)) enterNodeDeepSleep(nodeId);
@@ -872,16 +1008,18 @@ void setupNode() {
         enterNodeDeepSleep(nodeId);
     }
 
-    SensorPacket packet = {
+    VersionedSensorPacket packet = {{
         .nodeId       = nodeId,
         .temperatureF = env.temperatureF,
         .humidityPct  = env.humidityPct,
         .batteryVolts = battVolts,
         .batteryPct   = lipoVoltsToPercent(battVolts),
         .bootCount    = rtcBootCount
-    };
+    }, BLYNK_FIRMWARE_VERSION};
 
-    if (sendNodePacket(reinterpret_cast<const uint8_t *>(&packet), sizeof(packet))) {
+    bool delivered = sendNodePacket(reinterpret_cast<const uint8_t *>(&packet), sizeof(packet));
+    consecutiveDeliveryFailures = deliveryFailureCount(consecutiveDeliveryFailures, delivered);
+    if (delivered) {
         Serial.printf("[Node %u] Measurement acknowledged at radio level\n",
                       static_cast<unsigned>(nodeId));
     }
@@ -919,6 +1057,10 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.printf("[%s] Starting, firmware v%s\n", isHub ? "Hub" : "Node", BLYNK_FIRMWARE_VERSION);
+    if (isHub) {
+        Serial.println("[Hub] Switch config: D3=GND (hub); D1 and D2 unused");
+        Serial.println("[Hub] D0: short click opens pairing; hold over 10 seconds and release before 20 to reset Blynk");
+    }
     Serial.flush();
 
     if (isHub) {

@@ -120,43 +120,25 @@
 ## 🔘 Button Reset Detected
 
 ```
-[Node] Hold D0 for 10 seconds, then release to clear pairing
+[Node] D0 grounded at wake; clearing pairing
 ```
 
-✅ **What it means**: D0 button detected held down at boot
-📍 **User action needed**: Hold for 5-10 seconds, then release
+✅ **What it means**: D0 was grounded at wake; pairing reset begins immediately
+📍 **User action needed**: Open the hub pairing window and remove the D0 connection before the next wake
 
 ---
 
 ## ✅ Button Reset Successful
 
 ```
-[Node] Release D0 to clear pairing
-(User releases button at 7 seconds)
 [Node] Pairing cleared; searching for a hub
 ```
 
 ✅ **What it means**: 
 - Stored hub MAC deleted
-- Next boot: will search for ANY hub
-- Begins discovery immediately
+- Searches for a hub during the current wake
 
 📍 **Next**: Discovery starts (up to 30 seconds)
-
----
-
-## ❌ Button Reset Canceled
-
-```
-[Node] Pairing reset canceled
-```
-
-❌ **What it means**: 
-- User held button for 10+ seconds
-- Reset NOT executed
-- Pairing still in storage
-
-📍 **Next**: Proceeds with existing hub pairing
 
 ---
 
@@ -372,7 +354,7 @@
 | `[Node] SHT40 initialization failed` | I2C not responding | Check GPIO 5/6 wiring |
 | `[Node] ESP-NOW initialization failed` | Radio won't start | Reflash firmware |
 | `[Node] No hub found; retrying...` | Hub offline/pairing closed | Power hub; open V41 |
-| `[Node] ESP-NOW delivery failed` | Hub not responding | Check hub channel; re-pair |
+| `[Node] ESP-NOW delivery failed` | Hub not responding | Check hub power and channel; after three failed wakes the node scans for its saved hub |
 | `[Node] Pairing requires active Wi-Fi` | Can't open pairing | Reconnect Wi-Fi first |
 | `[Hub] Node X offline after 3 missed` | 90+ min no reports | Power cycle node; re-pair |
 

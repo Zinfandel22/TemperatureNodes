@@ -105,7 +105,7 @@ Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 | View hub logs | PlatformIO Terminal: `pio device monitor -p /dev/ttyUSB0 -b 115200` |
 | View node logs | Connect via USB, monitor at 115200 baud |
 | Reset Blynk config on hub | Hold D0 button for 10+ seconds (Edgent reset) |
-| Reset node pairing | Hold D0 button on node for 10-20 seconds |
+| Reset node pairing | Ground node D0 at wake; remove ground before the next wake |
 | Trigger hub pairing window | Send `1` to V41 in Blynk app (or click D0 button) |
 | Enable hub demo mode | Send `1` to V100 in Blynk app |
 

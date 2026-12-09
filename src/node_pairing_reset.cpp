@@ -24,34 +24,10 @@ bool handleNodePairingReset(Preferences &preferences) {
                   digitalRead(BOARD_BUTTON_PIN) == LOW;
     }
 
-    bool resetRequested = false;
-    bool heldTooLong = false;
-    if (pressed) {
-        Serial.println("[Node] Hold D0 for 10 seconds, then release to clear pairing");
-        uint32_t started = millis();
-        bool releasePrompted = false;
-        while (digitalRead(BOARD_BUTTON_PIN) == LOW) {
-            uint32_t held = millis() - started;
-            if (held >= BUTTON_HOLD_TIME_CANCEL) {
-                heldTooLong = true;
-                break;
-            }
-            if (held >= BUTTON_HOLD_TIME_CONFIG_RESET && !releasePrompted) {
-                Serial.println("[Node] Release D0 to clear pairing");
-                releasePrompted = true;
-            }
-            delay(10);
-        }
-        uint32_t held = millis() - started;
-        resetRequested = !heldTooLong && held >= BUTTON_HOLD_TIME_CONFIG_RESET &&
-                         held < BUTTON_HOLD_TIME_CANCEL;
-        if (!resetRequested) Serial.println("[Node] Pairing reset canceled");
-    }
-
     pinMode(BOARD_BUTTON_PIN, INPUT);
     delay(BATTERY_SETTLE_MS);
-    if (heldTooLong) return false;
-    if (resetRequested) {
+    if (pressed) {
+        Serial.println("[Node] D0 grounded at wake; clearing pairing");
         if (!preferences.remove("hub")) {
             Serial.println("[Node] Failed to clear stored pairing");
             return false;

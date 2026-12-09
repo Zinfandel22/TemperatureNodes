@@ -33,35 +33,26 @@ int main() {
     assert(handleNodePairingReset(divider));
     assert(divider.hasHub && divider.removals == 0 && nowMs < 1000);
 
-    Preferences shortPress;
-    startScenario(5000, 0);
-    assert(handleNodePairingReset(shortPress));
-    assert(shortPress.hasHub && shortPress.removals == 0);
-
-    Preferences longPress;
-    startScenario(12000, 0);
-    assert(handleNodePairingReset(longPress));
-    assert(!longPress.hasHub && longPress.removals == 1 && lastPinMode == INPUT);
-
-    Preferences minimumHold;
-    startScenario(10060, 0);
-    assert(handleNodePairingReset(minimumHold));
-    assert(!minimumHold.hasHub);
-
-    Preferences justShort;
-    startScenario(10050, 0);
-    assert(handleNodePairingReset(justShort));
-    assert(justShort.hasHub);
-
-    Preferences maximumHold;
-    startScenario(20060, 0);
-    assert(handleNodePairingReset(maximumHold));
-    assert(maximumHold.hasHub);
-
-    Preferences canceled;
+    Preferences grounded;
     startScenario(30000, 0);
-    assert(!handleNodePairingReset(canceled));
-    assert(canceled.hasHub && canceled.removals == 0 && lastPinMode == INPUT);
+    assert(handleNodePairingReset(grounded));
+    assert(!grounded.hasHub && grounded.removals == 1 && lastPinMode == INPUT);
+    assert(nowMs < 1000 && nowMs < releaseMs);
+
+    Preferences brief;
+    startScenario(50, 0);
+    assert(handleNodePairingReset(brief));
+    assert(brief.hasHub && brief.removals == 0);
+
+    Preferences belowThreshold;
+    startScenario(30000, 249);
+    assert(handleNodePairingReset(belowThreshold));
+    assert(!belowThreshold.hasHub);
+
+    Preferences atThreshold;
+    startScenario(30000, 250);
+    assert(handleNodePairingReset(atThreshold));
+    assert(atThreshold.hasHub && atThreshold.removals == 0);
 
     Preferences failure;
     failure.removeSucceeds = false;

@@ -10,7 +10,7 @@ You have a **distributed IoT monitoring system** with three components:
 │         (Central Data Repository & API Server)              │
 └─────────────────────────────────────────────────────────────┘
               ↑ publishes          ↓ fetches
-      (grouped writes)       (HTTPS getAll)
+      (grouped writes)       (HTTPS requests)
               │                     │
     ┌─────────┴───────┐    ┌────────┴──────────┐
     │                 │    │                   │
@@ -20,7 +20,7 @@ You have a **distributed IoT monitoring system** with three components:
 ├──────────────────┤  │  ├─────────────────────┤
 │ • Local SHT40    │  │  │ • 5 Round Displays  │
 │ • 4 Remote Nodes │  │  │ • LVGL UI           │
-│ • Publishes data │  │  │ • Fetches /getAll   │
+│ • Publishes data │  │  │ • Reads hub status  │
 │ • ESP-NOW RX     │  │  │ • Displays data     │
 └──────────────────┘  │  └─────────────────────┘
                       │
@@ -37,6 +37,13 @@ You have a **distributed IoT monitoring system** with three components:
 The hub is provisioned with a Blynk device auth token and uses it to connect to Blynk. The template ID and name are not that token. Keep the token secret and out of source code and logs.
 
 Sensor nodes use the same firmware in node mode but do not start Blynk, join the Wi-Fi network, or receive or require any Blynk auth token. They save the hub's MAC address and channel for ESP-NOW; this unencrypted pairing does not authenticate either device. Switching a previously provisioned hub to node mode does not erase its existing Blynk configuration.
+
+After three consecutive failed report wake cycles, a paired node scans on its
+next wake for its saved hub. The hub responds to rate-limited channel requests
+on its current channel without a pairing window. The node checks its ID, MAC,
+nonce, and saved hub MAC before storing a changed channel; failures retain the
+old pairing. This exchange is unauthenticated and MAC addresses can be spoofed.
+Both devices must run firmware supporting channel recovery.
 
 ### 1. Temperature Nodes (Hub)
 
@@ -82,12 +89,12 @@ loopHub() {
 **Configuration via Virtual Pins**:
 - **V101**: Hub AUTH Token (user-entered hub device token used for External API reads)
 
-**Data Fetching**: A separate task fetches the hub's saved datastreams with
-one certificate-verified HTTPS `/external/api/getAll` request per poll. It
-waits 10 seconds after each polling cycle; a token change or right-button
-click can trigger an earlier poll. Wi-Fi and synchronized time are required.
-The response contains saved values, not source timestamps or proof that the
-hub is currently connected.
+**Data Fetching**: A separate task sends certificate-verified HTTPS requests
+to `/external/api/getAll` for saved readings and `/external/api/isHardwareConnected`
+for the hub's Blynk connection status on each poll. It waits 10 seconds after
+each polling cycle; a token change or right-button click can trigger an earlier
+poll. Wi-Fi and synchronized time are required. The readings response contains
+saved values, not source timestamps or proof that the hub is currently connected.
 
 Orbs updates the displays from usable values and mirrors changed V0–V14,
 V20–V23, and V30–V33 values to its own Blynk device, at most four writes per
@@ -105,6 +112,7 @@ previous values. V14 and V20–V23 are mirrored but not displayed.
 
 **Services**:
 - `/external/api/getAll?token=X` – Fetch all datastream values (used by Orbs)
+- `/external/api/isHardwareConnected?token=X` – Check hub connection status (used by Orbs)
 - `/external/api/batch/update?token=X&V0=val0&...` – Batch HTTP API (not used in this implementation)
 - Device provisioning and authentication
 - Data storage with timestamps
@@ -183,7 +191,7 @@ Orbs syncs V101 on each Blynk connection and accepts updates
     ↓
 Validates the 32-character token and holds it in memory
     ↓
-Uses token for all /external/api/getAll requests
+Uses token for /external/api/getAll and /external/api/isHardwareConnected requests
     ↓
 Fetches hub data, then waits 10 seconds before the next cycle
     ↓
@@ -256,11 +264,13 @@ Check WiFi & NTP sync
     ↓
 HTTPS GET /external/api/getAll?token=HUB_TOKEN
     ↓
-Blynk Cloud returns JSON
+Blynk Cloud returns saved values as JSON
     ↓
 Parse JSON → HubReadings struct
     ↓
-Update displays and queue changed values for mirroring to Orbs Blynk device
+HTTPS GET /external/api/isHardwareConnected?token=HUB_TOKEN
+    ↓
+Update hub status, displays, and queue changed values for mirroring
     ↓
 Display receipt time or incomplete-data warning
 ```
@@ -320,8 +330,8 @@ Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 
 ### Orbs to Blynk
 
-**Data per fetch**:
-- One HTTPS request; response size depends on stored values
+**Data per polling cycle**:
+- Two HTTPS requests: one for saved values and one for connection status; response size depends on stored values
 - A 10-second wait follows each polling cycle, excluding request time
 - Changed valid values are also mirrored to the Orbs Blynk device
 
@@ -345,10 +355,10 @@ Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 
 - Hub: If Blynk connection fails, retries automatically
 - Orbs: Failed fetches keep previous values and show `Hub data stale`.
-- The on-screen `Hub: Online/Offline/Stale` indicator tracks poll outcomes, not the hub's actual Blynk connection: it starts Offline, turns Online after a successful poll, turns Stale after two consecutive failures, and turns Offline on a failed poll at least 15 minutes after the last success. A success means at least one usable value was returned, even if the response is incomplete.
+- The on-screen `Hub: Online/Stale/Offline/Unknown` indicator uses Blynk's hub connection status, independently of the readings request. It starts Unknown; `true` means Online, the first four consecutive `false` responses mean Stale, and the fifth and subsequent `false` responses mean Offline. Blynk may take time to detect disconnection.
 - This indicator is local to the display; it is not published as a Blynk datastream.
-- Before any successful poll, failures remain Offline. Missing Wi-Fi or unsynchronized time counts as a failure; changing the token resets the tracker.
-- On a failed poll node statuses show Unknown, or Offline when the derived hub status is Offline. When the hub status is Offline, node ages show `--:--`.
+- Status request errors, missing Wi-Fi, or unsynchronized time result in Unknown and reset the consecutive disconnected-response count. A token change also resets the tracker.
+- When hub status is Stale or Offline, known node statuses show Stale and their ages show `--:--`; unknown node statuses remain Unknown. A failed readings request preserves previous readings; with an Online or Unknown hub status, node statuses show Unknown.
 - Both: Reconnect when network recovers
 
 ---
@@ -384,13 +394,13 @@ Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 - **V8–V9**: Hub local temp/humidity (double)
 - **V10–V13**: Node 1–4 contact status and time (string, `ONLINE HH:MM AM/PM`, `STALE HH:MM AM/PM` after 30 minutes without a report, or `--:--` if unseen)
 - **V14**: Hub local sensor contact time (string)
-- **V15**: Hub firmware version (string)
+- **V15**: Hub and last-reported node firmware versions (string; `Unknown` if no version is available)
 - **V20–V23**: Node 1–4 battery voltage (V, double)
 - **V30–V33**: Node 1–4 battery percentage (%, integer)
 - **V40**: Reset pairing (integer, 0–1)
 - **V41**: Start pairing (integer, 0–1)
 - **V100**: Demo mode toggle (integer, 0–1)
-- **Ranges**: V0–V9 min -999 (max 150 °F / 100 %RH), V20–V23 min -999 (max 5 V), V30–V33 min -999 (max 100 %), V40/V41/V100 0–1. The hub publishes `-999` for no data, and `30` °F / `0` % for a failed node sensor.
+- **Ranges**: V0–V3 and V8 min -999 (max 150 °F), V4–V7 and V9 min 0 (max 100 %RH), V20–V23 min -999 (max 5 V), V30–V33 min -999 (max 100 %), V40/V41/V100 0–1. The hub publishes `0` for unavailable or failed temperature and humidity values, and `-999` for unavailable battery data.
 
 ### Orbs Datastreams
 - **V0–V14, V20–V23, V30–V33**: Mirrored hub readings, using matching types and ranges
@@ -406,9 +416,9 @@ Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 | V20–V23 | Battery voltage | Double | Node battery voltage | Orbs writes mirrored values |
 | V30–V33 | Battery % | Integer | Node battery levels | Orbs writes mirrored values |
 | V15 | Firmware version | String | Orbs firmware version | Orbs writes |
-| V101 | Hub AUTH Token | String | Hub token for /getAll | User enters; Orbs reads |
+| V101 | Hub AUTH Token | String | Hub token for readings and connection status | User enters; Orbs reads |
 
-Use the hub's numeric datastream ranges, including `-999` for unavailable values. The hub and Orbs each write their own firmware version to their own device's V15.
+Use the hub's numeric datastream ranges, including `-999` for unavailable battery values. The hub writes its own and the nodes' last-reported firmware versions to its V15; Orbs writes its own firmware version to its separate V15. The hub restores saved node versions after restart and accepts older node reports without versions; updated nodes require the updated hub.
 
 ### Update Frequencies
 - **Hub publish**: on each node report (~10 minutes per node); hub sensor every 30 minutes; contact status (V10–V14) only on change

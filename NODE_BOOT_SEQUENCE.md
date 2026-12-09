@@ -61,7 +61,7 @@
 └──────────────────────────────────────────────────────────────────────────────┘
 
 Add hub as ESP-NOW peer
-Create SensorPacket:
+Create a versioned SensorPacket (including the firmware version):
   - nodeId = 1
   - temperatureF = 72.50
   - humidityPct = 45.23
@@ -95,45 +95,30 @@ level                         │
 │          🔘 BUTTON RESET CHECK (D0 held at boot)                           │
 └────────────────────────────────────────────────────────────────────────────┘
 
-If node is ALREADY PAIRED and D0 button is HELD:
-                 │
-         [Node] Hold D0 for 10 seconds,
-         then release to clear pairing
-                 │
-         (Button held continuously)
-                 │
-         At 5 seconds:
-         [Node] Release D0 to clear pairing
-                 │
-         ┌───────┴──────────┐
-         │                  │
-    Released?        Still holding?
-         │                  │
-    🟢 YES                🔴 YES
-    (5-10s)         (10+ seconds)
-         │                  │
-    [Node] Pairing      [Node] Pairing reset
-    cleared; searching  canceled
-    for a hub               │
-         │                  │
-         └────────────┬─────┘
-                      │
-         (Both paths: proceed with measurement send)
+This check occurs near the start of the wake, before measurement and discovery.
+If node is already paired and D0 is grounded when it wakes:
+
+         [Node] D0 grounded at wake; clearing pairing
+         [Node] Pairing cleared; searching for a hub
+
+The node starts discovery in the same wake cycle. Remove the D0 connection
+before the next wake to avoid clearing the new pairing. D0 does not wake the
+node and shares the battery input, so grounding it can affect the battery reading.
 
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                          💤 DEEP SLEEP                                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-[Node 1] Sleeping for 30 minutes                      ← Serial stops here
+[Node 1] Sleeping for 10 minutes                      ← Serial stops here
   │
   ├─ Serial.flush() called
   ├─ WiFi stopped (esp_wifi_stop())
-  ├─ Timer wakeup set (30 min = 1,800,000 seconds)
+  ├─ Timer wakeup set (10 minutes)
   └─ esp_deep_sleep_start() invoked
       │
       └─ CPU powered down
          Timer module only stays powered (~100 µA)
-         Next wakeup: ~30 minutes later
+         Next wakeup: ~10 minutes later
          Next serial output: "[Node X] Starting" at boot
 
 ```
@@ -247,7 +232,7 @@ Look for **ALL** of these in order:
 | `[Node] SHT40 initialization failed` | I2C not responding | Check SDA/SCL wiring |
 | `[Node] ESP-NOW initialization failed` | Radio won't start | Reflash firmware |
 | `[Node] Searching for hub` → `[Node] No hub found` | Hub offline or wrong channel | Power-cycle hub; check Wi-Fi channel in serial |
-| `[Node] ESP-NOW delivery failed` | Hub not responding on channel | Hub may have changed Wi-Fi channel; re-pair |
+| `[Node] ESP-NOW delivery failed` | Hub not responding on channel | After three failed wakes the node scans for its saved hub on the next wake |
 | `[Node] Failed to save hub pairing` | Storage corrupted | Erase NVS; reflash |
 | No `[Node] Measurement acknowledged` | Packet not reaching hub | Check hub is listening (pairing window open?) |
 

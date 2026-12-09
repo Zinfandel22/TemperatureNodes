@@ -136,8 +136,8 @@ This document contains **real example scenarios** of serial output you can expec
 **What you'll see in Blynk**:
 
 ```
-Node 3 Temperature: -999.00 °F
-Node 3 Humidity: -999.00 %RH
+Node 3 Temperature: 0.00 °F
+Node 3 Humidity: 0.00 %RH
 ```
 
 **Troubleshooting**:
@@ -313,61 +313,49 @@ Node 2 Temperature: 68.30 °F (stale value from 1.5h ago)
 
 ```
 18:30:45.123 [Node 1] Starting
-18:30:45.234 [Node] Hold D0 for 10 seconds, then release to clear pairing
-(User continues holding D0...)
-18:30:50.456 [Node] Release D0 to clear pairing      ← 5 seconds elapsed
-(User releases D0 at ~7 seconds...)
+18:30:45.234 [Node] D0 grounded at wake; clearing pairing
+18:30:45.345 [Node] Pairing cleared; searching for a hub
 18:30:52.789 [Node] Reading battery and SHT40
 18:30:53.345 [Node 1] SHT40: 72.50 F, 45.23 %RH
-18:30:53.456 [Node] Pairing cleared; searching for a hub
 18:30:53.567 [Node] Searching for a hub (up to 30 seconds)
 ...
 (Discovery continues as normal)
 18:31:12.890 [Node 1] Paired with hub on channel 6
 18:31:13.123 [Node 1] Measurement acknowledged at radio level
-18:31:13.890 [Node 1] Sleeping for 30 minutes
+18:31:13.890 [Node 1] Sleeping for 10 minutes
 ```
 
 **Analysis**:
 
 - **00:45**: Device boots, button is held
-- **00:45**: Firmware detects hold and waits for release
-- **00:50**: At 5 seconds, tells user to release button
-- **~00:52**: User releases button (at 7 seconds, within 5-10s window)
-- **00:53**: Pairing cleared from storage ✅
+- **00:45**: Firmware detects grounded D0 and clears the pairing ✅
 - **00:53**: Enters discovery mode (like first pairing)
 - **01:12**: Finds new hub and pairs ✅
 
-**Next boot**: Node will use new hub MAC/channel (old pairing forgotten)
+**Next boot**: Remove D0 ground before this wake or pairing will be cleared again. Grounding D0 during battery sampling can also give an incorrect battery reading.
 
 ---
 
-## 🔴 NODE SCENARIO 7: Button Held Too Long
+## 🔴 NODE SCENARIO 7: Pairing Reset Storage Failure
 
-**Setup**: Node boots with D0 button, user holds too long.
+**Setup**: Node wakes with D0 grounded, but clearing saved pairing fails.
 
 **Terminal Output**:
 
 ```
 18:30:45.123 [Node 1] Starting
-18:30:45.234 [Node] Hold D0 for 10 seconds, then release to clear pairing
-(User keeps holding past 10 seconds...)
-18:30:55.890 [Node] Pairing reset canceled
-18:30:56.123 [Node] Reading battery and SHT40
-18:30:56.789 [Node 1] SHT40: 72.50 F, 45.23 %RH
-18:30:56.890 [Node 1] Using saved hub on channel 6
-18:30:57.123 [Node 1] Measurement acknowledged at radio level
-18:30:57.890 [Node 1] Sleeping for 30 minutes
+18:30:45.234 [Node] D0 grounded at wake; clearing pairing
+18:30:45.345 [Node] Failed to clear stored pairing
+18:30:45.456 [Node] Pairing reset returned false, sleeping
+18:30:45.567 [Node 1] Sleeping for 10 minutes
 ```
 
 **Analysis**:
 
-- **00:45**: Button held down
-- **00:55**: User still holding at 10+ seconds
-- **00:55**: Reset canceled; node keeps existing pairing ✅
-- **00:57**: Node proceeds with measurement using old hub
+- **00:45**: D0 is grounded, but the stored pairing cannot be cleared.
+- The node sleeps rather than proceeding with the old pairing.
 
-**Result**: Pairing NOT cleared; node continues with existing hub
+**Result**: Pairing is not cleared; investigate node storage.
 
 ---
 

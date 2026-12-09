@@ -188,41 +188,14 @@ If hub has a RESET_PAIRING request queued, node waits up to 1 second for it:
 
 ### 🔘 BUTTON RESET (D0 Pairing Reset)
 
-If node is **already paired** and **D0 button is held**, this sequence appears:
+If a paired node wakes with D0 grounded, this sequence appears:
 
 ```
-[Node] Hold D0 for 10 seconds, then release to clear pairing
-```
-- **When**: User presses D0 button while node is booting
-- **What it means**: Button held down; waiting for hold time to complete
-- **Action required**: User must hold continuously for 10 seconds
-
-#### At 5 seconds (BUTTON_HOLD_TIME_CONFIG_RESET):
-```
-[Node] Release D0 to clear pairing
-```
-- **When**: Button has been held for 5 seconds
-- **What it means**: User can now release to trigger pairing clear ✅
-- **If released now**: Pairing cleared and node re-searches for hub
-- **If held past 10 seconds**: Reset is canceled
-
-#### If held too long (past 10 seconds):
-```
-[Node] Pairing reset canceled
-```
-- **When**: User held button for 10+ seconds and then released
-- **What it means**: Button held too long; reset NOT executed
-- **Action**: Node keeps current pairing; proceeds to send measurement
-
-#### Successful reset via button:
-```
+[Node] D0 grounded at wake; clearing pairing
 [Node] Pairing cleared; searching for a hub
 ```
-- **When**: User released button between 5-10 seconds
-- **What it means**: 
-  - Stored hub info deleted ✅
-  - Node will re-search on next boot
-  - Current boot: proceeds to send measurement with old hub, then sleeps
+- **What it means**: Stored hub information was deleted and the node searches during this wake.
+- **Action**: Open the hub pairing window and remove the D0 connection before the next wake. D0 does not wake the node and grounding it can affect its battery reading.
 
 ---
 
