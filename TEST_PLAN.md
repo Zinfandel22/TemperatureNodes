@@ -526,12 +526,13 @@ release before 20 seconds to reset Blynk.
 4. Verify displayed readings and mirrored values
 
 **Expected Results**:
-- ✅ HTTPS connection to blynk.cloud succeeds
-- ✅ First display shows `Hub: Online` and an update time for a complete response
-- ✅ Display values (V0-V9) updated with hub data
+- ✅ HTTPS request to the configured Blynk host succeeds
+- ✅ Readings update time reflects the latest successful data response, even if it is incomplete
+- ✅ Hub status reflects the separate connection-status response; it is not inferred from readings success
+- ✅ Display values update from the valid Hub datastreams received (V0-V9)
 - ✅ Changed valid values are mirrored to the Orbs device
 
-**Pass/Fail**: PASS if External API fetch succeeds and the display values update
+**Pass/Fail**: PASS if usable External API readings update the displays and the separate Hub status follows its connection-status response
 
 ---
 
@@ -569,10 +570,10 @@ release before 20 seconds to reset Blynk.
 
 **Steps and expected results**:
 1. Confirm the first display shows `Hub: Online`.
-2. Disconnect the hub while Orbs retains internet access. Allow time for Blynk to report the hub disconnected.
-3. After the first four consecutive disconnected status responses, the display shows `Hub: Stale`; from the fifth it shows `Hub: Offline`. Known node statuses show Stale with `Age --:--`; unknown nodes remain Unknown. Saved readings may still be displayed.
-4. Restore the hub connection and confirm a connected status response returns the display to `Hub: Online`.
-5. Disconnect Orbs' Wi-Fi and confirm the next polling cycle shows `Hub: Unknown`, not Offline. Restore Wi-Fi and confirm status recovers. A failed status request resets the consecutive disconnected-response count.
+2. Disconnect the Hub while Orbs retains internet access. Allow Blynk time to detect the disconnection; when the status endpoint returns `false`, the display changes to `Hub: Offline` immediately. Saved readings may still be displayed.
+3. Restore the Hub connection and confirm a `true` response returns the display to `Hub: Online`.
+4. With Orbs Wi-Fi disconnected, confirm polling pauses and the last Hub status remains unchanged. Restore Wi-Fi and clock synchronization; subsequent valid responses should update the status.
+5. If testing status-request failures, keep Wi-Fi and time available while making the status endpoint unavailable: the first two consecutive failures retain the previous status, the third shows `Hub: Stale`, and the twelfth shows `Hub: Unknown`. A valid `true` or `false` response resets the failure count. When Hub status is Stale or Offline, known node statuses show Stale and their ages continue increasing; unknown nodes remain Unknown.
 
 **Pass/Fail**: PASS if displayed transitions match the connection-status responses.
 

@@ -355,10 +355,9 @@ Node 1 | Connection State: Online | Temp: 72.5 F | Virtual Pin: V0
 
 - Hub: If Blynk connection fails, retries automatically
 - Orbs: Failed fetches keep previous values and show `Hub data stale`.
-- The on-screen `Hub: Online/Stale/Offline/Unknown` indicator uses Blynk's hub connection status, independently of the readings request. It starts Unknown; `true` means Online, the first four consecutive `false` responses mean Stale, and the fifth and subsequent `false` responses mean Offline. Blynk may take time to detect disconnection.
+- The on-screen `Hub: Online/Stale/Offline/Unknown` indicator uses Blynk's hub connection status, independently of the readings request. It starts Unknown; `true` means Online and `false` means Offline immediately. Blynk may take time to detect a disconnection. Failed or invalid status checks preserve the previous status for the first two consecutive failures, set it to Stale on the third, and set it to Unknown on the twelfth (2 Minutes). Any valid `true` or `false` response resets the failure count. Changing or invalidating the Hub token resets the tracker to Unknown. Missing Wi-Fi or unsynchronized time pauses polling and leaves the status and failure count unchanged.
 - This indicator is local to the display; it is not published as a Blynk datastream.
-- Status request errors, missing Wi-Fi, or unsynchronized time result in Unknown and reset the consecutive disconnected-response count. A token change also resets the tracker.
-- When hub status is Stale or Offline, known node statuses show Stale and their ages show `--:--`; unknown node statuses remain Unknown. A failed readings request preserves previous readings; with an Online or Unknown hub status, node statuses show Unknown.
+- When Hub status is Stale or Offline, known node statuses show Stale while their known ages continue increasing; unknown node statuses remain Unknown. A failed readings request preserves previous readings; with an Online or Unknown Hub status, node statuses show Unknown.
 - Both: Reconnect when network recovers
 
 ---

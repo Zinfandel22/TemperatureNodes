@@ -183,8 +183,8 @@ This optional step applies to Orbs displays, not sensor nodes. The hub's device 
    - Save/Confirm
 
 3. Verify connection:
-   - Orbs requests saved hub readings and Blynk's hub connection status, then waits 10 seconds after each polling cycle
-   - The first display shows `Hub: Online` when Blynk reports the hub connected
+   - Each Orbs poll requests saved hub readings and Blynk's hub connection status; the next poll starts 10 seconds after the cycle completes
+   - The first display shows `Hub: Online` for a connected response and `Hub: Offline` for a disconnected response
    - All 5 displays update with hub values
 
 ### 4. Display Updates
@@ -193,7 +193,7 @@ The Orbs will now:
 - Fetch all hub sensor data via Blynk External API
 - Display temperatures, humidity, battery, and contact times
 - Mirror changed valid readings to the Orbs device's Blynk datastreams
-- Show Blynk's hub connection status on the first display: `Online` for a connected response, `Stale` for the first four consecutive disconnected responses, and `Offline` from the fifth. A request error shows `Unknown` and resets the count.
+- Show Blynk's hub connection status on the first display: a connected response shows `Online`, and a disconnected response shows `Offline` immediately. Failed status checks retain the current status for the first two failures, show `Stale` from the third, and return to `Unknown` after the twelfth consecutive failure. A valid response resets the failure count. Missing Wi-Fi or unsynchronized time pauses polling without changing the status.
 - Continue displaying saved cloud readings when available; those readings may be old even when the hub is online
 
 **To switch Orbs to a different hub**:
@@ -210,8 +210,9 @@ The Orbs will now:
 | No sensor readings | SHT40 I2C issue | Check D4/D5 wiring and power (3V3) |
 | Battery stuck at -999 | Divider misconfigured | Verify 220 kΩ resistors and A0 connection |
 | Serial spam with V writes | Old firmware | Rebuild and re-upload latest binary |
-| Orbs show "Hub: Offline" | Blynk reported the hub disconnected in five consecutive status requests | Check hub power, Wi-Fi and Blynk connection; allow time for Blynk to detect changes |
-| Orbs show "Hub: Unknown" | Status unavailable, for example due to invalid token, Wi-Fi, clock or server issue | Check the hub token, Orbs Wi-Fi, clock synchronization and server region; inspect Orbs serial output |
+| Orbs show "Hub: Offline" | Blynk reported the hub disconnected; Blynk may take time to detect a disconnection | Check hub power, Wi-Fi and Blynk connection |
+| Orbs show "Hub: Stale" | Three or more consecutive Hub status checks failed | Check the Hub token, Orbs network, clock synchronization and server region; inspect Orbs serial output |
+| Orbs show "Hub: Unknown" | No status is known yet, the Hub token changed or became invalid, or twelve consecutive status checks failed | Check the Hub token and Orbs serial output; restore Wi-Fi and clock synchronization if polling is paused |
 | Orbs don't update | Hub not publishing data | Check hub serial log for batch messages |
 
 ## Next Steps

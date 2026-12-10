@@ -204,6 +204,7 @@ Signed: ________________________   Date: __________
 | **Nodes** | ESP-NOW delivery | Node data reaches hub within 5 seconds |
 | **Orbs** | External API | V0-V9 show hub data |
 | **Orbs** | Polling | Displays update after a successful poll; the task waits 10 seconds after each cycle |
+| **Orbs** | Hub connection status | `true` = Online, `false` = Offline; failed checks show Stale on the third and Unknown on the twelfth consecutive failure |
 | **System** | End-to-end flow | Node data reaches hub, Blynk, and Orbs on the next successful poll |
 
 ---
