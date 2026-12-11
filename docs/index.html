@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Temperature Nodes - Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    body { font-family: sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Temperature Nodes Firmware</h1>
+  <p>Connect the XIAO ESP32-S3 over USB, then click install. Requires Chrome or Edge (Web Serial).</p>
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate">Install firmware</button>
+    <span slot="unsupported">Your browser does not support Web Serial. Use Chrome or Edge on desktop.</span>
+    <span slot="not-allowed">Web Serial requires HTTPS.</span>
+  </esp-web-install-button>
+</body>
+</html>
